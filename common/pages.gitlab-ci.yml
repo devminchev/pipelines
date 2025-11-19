@@ -1,0 +1,39 @@
+---
+# ------------------------------- PAGES / DOCS ------------------------------- #
+
+pages:
+    image: ${DOCKERHUB_PROXY}/node:18.13.0
+    stage: pages
+    variables:
+        GIT_STRATEGY: clone
+        GIT_DEPTH: '0'
+        PRIVATE_TOKEN: ${GITLAB_MAINTAINER_TOKEN}
+        GITHUB_AUTH: $NATIVE_GH_USER:$NATIVE_GH_TOKEN
+    script:
+        - git checkout main
+        - echo -n ${ARTIFACTORY_AUTH_BASE64} | base64 --decode > ~/.npmrc
+        - ls && pwd
+        - mkdir public-tmp
+        - ./docs/scripts/docs_build_gitlab_ci.sh $GITHUB_AUTH
+        - cd docs
+        - yarn && yarn build
+        - cp -r build/* ../public-tmp && ls
+        - git checkout pages
+        - pwd && ls
+        - mkdir -p ../public
+        - cp -r ../public-tmp/* ../public
+        - rm -rf ../public-tmp
+        - git status && git add -A
+        - git config --global user.email "${GITLAB_USER_EMAIL}"
+        - git config --global user.name "${GITLAB_USER_NAME}"
+        - git commit -m "publishing pages"
+    artifacts:
+        paths:
+            - public
+    needs: [pre-commit]
+    tags:
+        - deploy-small
+    rules:
+        - if: ($CI_COMMIT_REF_NAME == "main" && $NEXUS_IQ_SCHEDULED_SCAN != "true") && $CI_PIPELINE_SOURCE != "parent_pipeline"
+          changes:
+              - docs/**/*

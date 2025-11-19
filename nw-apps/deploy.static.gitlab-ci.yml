@@ -1,0 +1,73 @@
+---
+deploy_to_server:
+    stage: deploy
+    variables:
+        SSH_KEY_FILE: id_rsa_gitlab_ci_deploy_temp # Use a different temp name if desired
+        # Default values which can be overridden by the including project
+        APP_COPY_COMMANDS: ${APP_COPY_COMMANDS:-"sudo cp -r $APP_REPO_PATH/$APP_DIST_FOLDER/* /var/www/html/$APP_WWW_FOLDER/ && sudo cp -r $APP_REPO_PATH/$APP_ASSETS_FOLDER/*
+            /var/www/html/$APP_WWW_FOLDER/$APP_ASSETS_FOLDER/"}
+    before_script:
+    # Check if ssh-client is installed, install if not
+        - |
+          if ! command -v ssh > /dev/null; then
+            echo "ssh command not found, attempting installation..."
+            if command -v apt-get > /dev/null; then
+              apt-get update -y && apt-get install -y openssh-client
+            elif command -v apk > /dev/null; then
+              apk update && apk add --no-cache openssh-client
+            else
+              echo "Error: Neither apt-get nor apk found. Cannot install openssh-client."
+              exit 1
+            fi
+          fi
+    # Check for required variables
+        - |
+          if [ -z "$NW_APPS1_SSH_USER" ]; then echo "Error: NW_APPS1_SSH_USER variable not set."; exit 1; fi
+          if [ -z "$NW_APPS1_SSH_HOST" ]; then echo "Error: NW_APPS1_SSH_HOST variable not set."; exit 1; fi
+          if [ -z "$NW_APPS1_SSH_PRIVATE_KEY" ]; then echo "Error: NW_APPS1_SSH_PRIVATE_KEY variable not set or empty. Ensure it contains the literal key content."; exit 1; fi
+    # Write the literal key content from the variable directly to the file
+        - echo "Writing SSH private key to temporary file for deployment..."
+        - printf "%s\n" "$NW_APPS1_SSH_PRIVATE_KEY" > "$SSH_KEY_FILE"
+    # Set correct permissions for the private key file
+        - chmod 600 "$SSH_KEY_FILE"
+    script:
+        - echo "Deploying to $NW_APPS1_SSH_USER@$NW_APPS1_SSH_HOST..."
+        - |
+          ssh -i "$SSH_KEY_FILE" \
+            -o StrictHostKeyChecking=no \
+            -o UserKnownHostsFile=/dev/null \
+            -o ConnectTimeout=1200 \
+            -o ServerAliveInterval=60 \
+            -o ServerAliveCountMax=20 \
+            "$NW_APPS1_SSH_USER@$NW_APPS1_SSH_HOST" "
+              echo '--- Creating application directory if it does not exist ---' &&
+              mkdir -p /home/deployer/apps/${REPO_NAME} &&
+              echo '--- Navigating to application directory ---' &&
+              cd /home/deployer/apps/${REPO_NAME} &&
+              echo '--- Pulling latest changes from git ---' &&
+              git pull origin main &&
+              echo '--- cleaning dist folder ---' &&
+              rm -rf $APP_DIST_FOLDER/ || true &&
+              echo '--- Running install command ---' &&
+              bun install &&
+              echo '--- Running build command ---' &&
+              bun run build &&
+              echo '--- Build script finished ---' &&
+              echo '--- Copying files ---' &&
+              sudo cp -r $APP_DIST_FOLDER/* /var/www/html/$APP_WWW_FOLDER/ &&
+              echo '--- Copying files finished ---'
+            "
+        - echo "Deployment commands sent successfully."
+    after_script:
+        - echo "Cleaning up temporary deploy key file..."
+        - echo "$REPO_NAME"
+        - echo "$APP_WWW_FOLDER"
+        - echo "$APP_BUILD_COMMAND"
+        - echo "$APP_DIST_FOLDER"
+        - echo "$APP_ASSETS_FOLDER"
+        - echo "$APP_COPY_COMMANDS"
+        - rm -f "$SSH_KEY_FILE"
+    rules:
+    # Run this job only for commits pushed to the main branch
+    # It should also be manually triggerable/retryable from the UI
+        - if: $CI_COMMIT_BRANCH == "main"

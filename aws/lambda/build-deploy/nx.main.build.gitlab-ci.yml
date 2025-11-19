@@ -1,0 +1,42 @@
+---
+# ---------------------------------------------------------------------------- #
+#                               MAIN BUILD STAGE                               #
+# ---------------------------------------------------------------------------- #
+
+# ---------------------------------------------------------------------------- #
+#                                   INCLUDES                                   #
+# ---------------------------------------------------------------------------- #
+
+include:
+    - project: excite/native/templates/pipelines
+      ref: main
+      file: node/refs.gitlab-ci.yml
+
+    - project: excite/native/templates/pipelines
+      ref: main
+      file: node/vars.gitlab-ci.yml
+
+# ---------------------------------------------------------------------------- #
+#                                     JOBS                                     #
+# ---------------------------------------------------------------------------- #
+
+nx-main-build:
+    stage: build-and-test
+    image: ${NODE_20_INTERNAL_CURRENT}
+    variables:
+        GIT_STRATEGY: clone
+        NX_BASE: $CI_COMMIT_BEFORE_SHA
+        GIT_DEPTH: 0
+    before_script:
+        - !reference [.atg_npm_setup, before_script]
+        - git fetch origin main:main --no-tags --prune
+    script:
+        - yarn install
+        - yarn build:affected
+    needs: [pre-commit]
+    tags:
+        - deploy-medium
+    rules:
+        - if: $CI_PIPELINE_SOURCE == "web"
+          when: never
+        - if: $CI_COMMIT_BRANCH == "main" && $CI_PIPELINE_SOURCE != "parent_pipeline" && $CI_COMMIT_MESSAGE !~ /\[skip ci\]/

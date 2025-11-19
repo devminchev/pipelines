@@ -1,0 +1,4 @@
+---
+.atg_npm_setup:
+    before_script:
+        - echo "${ATG_NPM_CONFIG}" | base64 -d > /root/.npmrc

@@ -1,0 +1,143 @@
+---
+# pipelines/aws/lambda/build-deploy/staging-on-demand-deploy.gitlab-ci.yml
+# On-demand (web-triggered) staging deployment pipeline for stg_eu00 and stg_na03.
+# Uses agnostic variable names: TARGET_DEPLOY_ENVIRONMENTS, TARGET_VERSIONS_JSON.
+
+include:
+    - project: excite/native/templates/pipelines
+      ref: main
+      file: aws/lambda/build-deploy/templates/aws-credentials.gitlab-ci.yml
+    - project: excite/native/templates/pipelines
+      ref: main
+      file: aws/lambda/build-deploy/templates/deploy-lambda.gitlab-ci.yml
+    - project: excite/native/templates/pipelines
+      ref: main
+      file: aws/lambda/build-deploy/templates/generate-mappings.gitlab-ci.yml
+    - project: excite/native/templates/pipelines
+      ref: main
+      file: aws/lambda/build-deploy/templates/update-version-dashboard.gitlab-ci.yml
+
+variables:
+    GITLAB_CI_DEFAULT_STAGE: prepare-stg-deploy
+
+stages:
+    - deploy-on-demand
+    - post-deploy
+
+# Job to generate the lambda -> ECR tag mapping from the manually provided versions JSON
+generate-on-demand-mappings:
+    extends: .generate-mappings-template
+    stage: deploy-on-demand
+    image:
+        name: ${NODE_20_INTERNAL_CURRENT}
+    variables:
+        PROD_VERSIONS_JSON: ${TARGET_VERSIONS_JSON}
+    artifacts:
+        paths:
+            - lambda-ecr-mappings.json
+            - versions.json
+    rules:
+        - if: $CI_PIPELINE_SOURCE == "web" && $TARGET_DEPLOY_ENVIRONMENTS && $TARGET_VERSIONS_JSON
+          when: on_success
+        - when: never
+
+# ---------------------- On-demand Staging EU (stg_eu00) ----------------------
+
+aws-credentials-stg-eu-on-demand:
+    extends: .aws-credentials-template
+    stage: deploy-on-demand # Runs in the deploy stage now
+    variables:
+        HCV_URL: ${HCV_URL_EU}
+        GITLAB_PROJECT_ID: ${GITLAB_LAMBDA_PROJECT_ID}
+        AWS_CREDENTIAL_SCRIPT_PATH: ci-scripts/gitlab-ci-hcv.sh
+    environment:
+        name: stg_eu00
+    rules:
+        - if: $CI_PIPELINE_SOURCE == "web" && $TARGET_DEPLOY_ENVIRONMENTS && $TARGET_VERSIONS_JSON && $TARGET_DEPLOY_ENVIRONMENTS =~ /(^|,)stg_eu00(,|$)/
+          when: on_success
+        - when: never
+
+deploy-lambda-stg-eu-on-demand:
+    extends: .deploy-lambda-template
+    stage: deploy-on-demand
+    variables:
+        AWS_REGION: eu-west-2
+        ECR_REGISTRY_URI: ${ECR_REGISTRY_URI_EU}
+    environment:
+        name: stg_eu00
+    needs:
+        - job: aws-credentials-stg-eu-on-demand # Needs credentials
+          artifacts: false
+        - job: generate-on-demand-mappings      # Needs the mappings from the new job
+          artifacts: true
+    rules:
+        - if: $CI_PIPELINE_SOURCE == "web" && $TARGET_DEPLOY_ENVIRONMENTS && $TARGET_VERSIONS_JSON && $TARGET_DEPLOY_ENVIRONMENTS =~ /(^|,)stg_eu00(,|$)/
+          when: on_success
+        - when: never
+
+update-version-dashboard-stg-eu-on-demand:
+    extends: .update-version-dashboard-template
+    environment:
+        name: stg_eu00
+    needs:
+        - job: deploy-lambda-stg-eu-on-demand
+          artifacts: false
+        - job: generate-on-demand-mappings
+          artifacts: true
+    rules:
+        - if: $CI_PIPELINE_SOURCE == "web" && $TARGET_DEPLOY_ENVIRONMENTS && $TARGET_VERSIONS_JSON && $TARGET_DEPLOY_ENVIRONMENTS =~ /(^|,)stg_eu00(,|$)/
+          when: on_success
+        - when: never
+
+# ---------------------- On-demand Staging NA (stg_na03) ----------------------
+
+# aws-credentials-stg-na-on-demand:
+#     extends: .aws-credentials-template
+#     stage: deploy-on-demand # Runs in the deploy stage now
+#     variables:
+#         HCV_URL: ${HCV_URL_NA}
+#         GITLAB_PROJECT_ID: ${GITLAB_LAMBDA_PROJECT_ID}
+#         AWS_CREDENTIAL_SCRIPT_PATH: ci-scripts/gitlab-ci-hcv.sh
+#     environment:
+#         name: stg_na03
+#     rules:
+#         - if: $CI_PIPELINE_SOURCE == "web" && $TARGET_DEPLOY_ENVIRONMENTS && $TARGET_VERSIONS_JSON && $TARGET_DEPLOY_ENVIRONMENTS =~ /(^|,)stg_na03(,|$)/
+#           when: on_success
+#         - when: never
+
+# deploy-lambda-stg-na-on-demand:
+#     extends: .deploy-lambda-template
+#     stage: deploy-on-demand
+#     variables:
+#         AWS_REGION: us-east-1
+#         ECR_REGISTRY_URI: ${ECR_REGISTRY_URI_NA}
+#     environment:
+#         name: stg_na03
+#     needs:
+#         - job: aws-credentials-stg-na-on-demand # Needs credentials
+#           artifacts: false
+#         - job: generate-on-demand-mappings      # Needs the mappings from the new job
+#           artifacts: true
+#     rules:
+#         - if: $CI_PIPELINE_SOURCE == "web" && $TARGET_DEPLOY_ENVIRONMENTS && $TARGET_VERSIONS_JSON && $TARGET_DEPLOY_ENVIRONMENTS =~ /(^|,)stg_na03(,|$)/
+#           when: on_success
+#         - when: never
+
+# update-version-dashboard-stg-na-on-demand:
+#     extends: .update-version-dashboard-template
+#     environment:
+#         name: stg_na03
+#     needs:
+#         - job: deploy-lambda-stg-na-on-demand
+#           artifacts: false
+#         - job: generate-on-demand-mappings
+#           artifacts: true
+#     rules:
+#         - if: $CI_PIPELINE_SOURCE == "web" && $TARGET_DEPLOY_ENVIRONMENTS && $TARGET_VERSIONS_JSON && $TARGET_DEPLOY_ENVIRONMENTS =~ /(^|,)stg_na03(,|$)/
+#           when: on_success
+#         - when: never
+
+# Usage:
+# When running this pipeline via "Run Pipeline" in GitLab, set:
+#   TARGET_VERSIONS_JSON: {"get-navigation":{"version":"0.1.9","folder":"GetNavigationFunction"}}
+#   TARGET_DEPLOY_ENVIRONMENTS: stg_eu00,stg_na03 # Or just one of them

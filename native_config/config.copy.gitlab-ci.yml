@@ -1,0 +1,65 @@
+---
+# ---------------------------------------------------------------------------- #
+#                                 COPY STAGE                                   #
+# ---------------------------------------------------------------------------- #
+
+include:
+    - project: excite/native/templates/pipelines
+      ref: main
+      file: rust/refs.gitlab-ci.yml
+
+variables:
+    JURISDICTIONS:
+        description: "REQURED: comma separated list of jurisdictions e.g 'nj', 'trop', 'usaz1', 'eu', 'caon1', 'usny1', 'usin1', 'uspa1'"
+    NEW_VERSION:
+        description: 'REQURED: the new semantic version'
+    ORIGIN_VERSION:
+        description: 'OPTIONAL: if you have a specific semantic version you want to copy from, otherwise the copy is taken from latest.'
+    SOURCE_VENTURE:
+        description: 'REQUIRED: When a completely new venture needs to be created, both SOURCE_VENTURE AND OUTPUT_VENTURE are REQUIRED!!'
+    OUTPUT_VENTURE:
+        description: 'REQUIRED: e.g paas, or leave unfilled to make a non-paas pipelines'
+    BASE_PATH:
+        description: 'OPTIONAL: if the configs are not in root, please provide ./folder_with_config as BASE, otherwise BASE is the root of your repo as
+            default'
+
+create-version:
+    stage: create
+    image: ${RUST_INTERNAL_CURRENT}
+    variables:
+        GIT_STRATEGY: clone
+        GIT_DEPTH: 0
+        PRIVATE_TOKEN: ${GITLAB_MAINTAINER_TOKEN}
+        GITHUB_AUTH: ${NATIVE_GH_USER}:${NATIVE_GH_TOKEN}
+        COMMIT_MESSAGE: 'chore: new config version'
+    before_script:
+        - !reference [.atg_rust_setup, before_script]
+    script:
+        - echo ${RUST_INTERNAL_CURRENT}
+        - cargo install acm --registry=artifactory_publish && acm --version
+        - git config --global user.name "Native Automation"
+        - git config --global user.email "sys_mdbuildserver@gamesys.co.uk"
+        - git remote add origin-bot https://sys_mdbuildserver:${GITLAB_MAINTAINER_TOKEN}@gitlab.ballys.tech/${CI_PROJECT_PATH}.git
+    # Conditionally append to the command
+        - command="acm copy --new-version \"$NEW_VERSION\""
+        - if [ -n "$ORIGIN_VERSION" ] && [ "$ORIGIN_VERSION" != "" ]; then command+=" --origin-version \"$ORIGIN_VERSION\""; fi
+        - if [ -n "$BASE_PATH" ] && [ "$BASE_PATH" != "" ]; then command+=" --base-path \"$BASE_PATH\""; fi
+        - if [ -n "$SOURCE_VENTURE" ] && [ "$SOURCE_VENTURE" != "" ]; then command+=" --source \"$SOURCE_VENTURE\""; fi
+        - if [ -n "$OUTPUT_VENTURE" ] && [ "$OUTPUT_VENTURE" != "" ]; then command+=" --out-venture \"$OUTPUT_VENTURE\""; fi
+    # Execute the command
+        - echo "Executing command $command"
+        - eval $command
+    # commit
+        - git add .
+        - new_commit_message="${COMMIT_MESSAGE} ${NEW_VERSION} [ci new version]"
+        - git commit -m "$new_commit_message"
+        - git push origin-bot HEAD:main
+        - echo -e "export JURISDICTIONS=${JURISDICTIONS}\nexport NEW_VERSION=${NEW_VERSION}\nexport DEPLOYABLE_NAME=${DEPLOYABLE_NAME}" > deployable_data.env
+        - cat deployable_data.env
+    artifacts:
+        paths:
+            - deployable_data.env
+    tags:
+        - deploy-medium
+    rules:
+        - if: $CI_PIPELINE_SOURCE == "web"

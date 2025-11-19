@@ -1,0 +1,35 @@
+---
+# -------------------------------- PRE-COMMIT -------------------------------- #
+pre-commit:
+    stage: build-and-test
+    image: ${DOCKERHUB_PROXY}/python:3.9-buster
+    variables:
+        GIT_STRATEGY: clone
+    before_script:
+        - pip3 install --user pre-commit
+    script:
+        - echo $HOME && /root/.local/bin/pre-commit
+        - /root/.local/bin/pre-commit run --all-files
+    tags:
+        - deploy-small
+    rules:
+        - if: $CI_PIPELINE_SOURCE == "web"
+          when: never
+        - if: ($CI_PIPELINE_SOURCE == 'merge_request_event' || $CI_COMMIT_BRANCH == "main" ) && $CI_PIPELINE_SOURCE != "parent_pipeline"
+
+# -------------------------------- SEMANTIC PR ------------------------------- #
+
+
+semantic-pr:
+    stage: build-and-test
+    image: ${BUILD_ARTIFACTORY}/gitlab-semantic-pr:latest
+    script:
+        - export MERGE_REQUEST_GITLAB_URL=https://gitlab.ballys.tech/api/v4/projects/$CI_MERGE_REQUEST_PROJECT_ID/merge_requests/$CI_MERGE_REQUEST_IID/notes
+        - cd /app && ls -lsha
+        - GITLAB_BASEURL=$MERGE_REQUEST_GITLAB_URL GITLAB_TOKEN=$CI_AUTOMATION_TOKEN MERGE_REQUEST_TITLE=$CI_MERGE_REQUEST_TITLE node ./dist/index.js
+    tags:
+        - deploy-small
+    rules:
+        - if: $CI_PIPELINE_SOURCE == "web"
+          when: never
+        - if: $CI_PIPELINE_SOURCE == 'merge_request_event'

@@ -1,0 +1,5 @@
+---
+.atg_rust_setup:
+    before_script:
+        - echo "${ATG_CARGO_CONFIG}" > $CARGO_HOME/config.toml
+        - echo "${ATG_CARGO_CREDENTIALS}" > $CARGO_HOME/credentials

@@ -1,0 +1,76 @@
+---
+# ---------------------------------------------------------------------------- #
+#                                   TAG STAGE                                  #
+# ---------------------------------------------------------------------------- #
+
+# ---------------------------------------------------------------------------- #
+#                                   INCLUDES                                   #
+# ---------------------------------------------------------------------------- #
+
+include:
+    - project: excite/native/templates/pipelines
+      file: rust/refs.gitlab-ci.yml
+
+# ---------------------------------------------------------------------------- #˜
+#                                     JOBS                                     #
+# ---------------------------------------------------------------------------- #
+
+tag:
+    stage: tag-repo
+    image: ${RUST_INTERNAL_CURRENT}
+    variables:
+        GIT_STRATEGY: clone
+        GIT_DEPTH: 0
+    before_script:
+        - !reference [.atg_rust_setup, before_script]
+    script:
+        - apt-get install jq -y
+        - git config --global user.name "Native Automation"
+        - git config --global user.email "sys_mdbuildserver@gamesys.co.uk"
+        - git remote add origin-bot https://sys_mdbuildserver:${GITLAB_MAINTAINER_TOKEN}@gitlab.ballys.tech/${CI_PROJECT_PATH}.git
+        - CURRENT_TAG=$(cog bump --dry-run --auto)
+        - echo "${CURRENT_TAG}"
+        - |
+          if [[ "${CURRENT_TAG}" =~ ^[vV]?([0-9]+)\.([0-9]+)\.([0-9]+)(-([0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*))?(\+[0-9A-Za-z-]+)?$ ]]; then
+              echo "${CURRENT_TAG}" > version.txt
+          else
+              echo "No semantic version found in CURRENT_TAG. Cancelling pipeline..."
+              export PIPELINE_ID=$(curl --header "PRIVATE-TOKEN: ${GITLAB_MAINTAINER_TOKEN}" "https://gitlab.ballys.tech/api/v4/projects/$CI_PROJECT_ID/pipelines?sha=$CI_COMMIT_SHA" | jq '.[0] .id')
+              curl --request POST --header "PRIVATE-TOKEN: ${GITLAB_MAINTAINER_TOKEN}" "https://gitlab.ballys.tech/api/v4/projects/$CI_PROJECT_ID/pipelines/$PIPELINE_ID/cancel"
+          fi
+    artifacts:
+        paths:
+            - version.txt
+    needs: [cargo:audit]
+    tags:
+        - deploy-small
+    rules:
+        - if: $CI_COMMIT_BRANCH == "main" && $NEXUS_IQ_SCHEDULED_SCAN != "true" && $CI_PIPELINE_SOURCE != "parent_pipeline"
+
+
+
+tag-publish:
+    stage: publish
+    image: ${RUST_INTERNAL_CURRENT}
+    variables:
+        GIT_STRATEGY: clone
+        GIT_DEPTH: 0
+    before_script:
+        - !reference [.atg_rust_setup, before_script]
+    script:
+        - git config --global user.name "Native Automation"
+        - git config --global user.email "sys_mdbuildserver@gamesys.co.uk"
+        - git remote add origin-bot https://sys_mdbuildserver:${GITLAB_MAINTAINER_TOKEN}@gitlab.ballys.tech/${CI_PROJECT_PATH}.git
+        - cog bump -a
+        - last_commit_message=$(git log -1 --pretty=%B)
+        - new_commit_message="${last_commit_message} [skip ci]"
+        - git commit --amend -m "$new_commit_message"
+        - CURRENT_TAG="$( git tag --sort=-creatordate | head -1 )"
+        - echo "${CURRENT_TAG}"
+        - echo "${CURRENT_TAG}" > version.txt
+        - git push --tags origin-bot HEAD:main
+    needs: [build-and-push]
+    tags:
+        - deploy-small
+    rules:
+        - if: $CI_COMMIT_BRANCH == "main" && $NEXUS_IQ_SCHEDULED_SCAN != "true" && $CI_PIPELINE_SOURCE != "parent_pipeline"

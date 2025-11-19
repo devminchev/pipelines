@@ -1,0 +1,497 @@
+---
+# pipelines/aws/lambda/build-deploy/staging-deploy.gitlab-ci.yml
+# Defines the staging deployment pipeline using templates.
+
+include:
+    - project: excite/native/templates/pipelines
+      ref: main
+      file: aws/lambda/build-deploy/templates/aws-credentials.gitlab-ci.yml
+    - project: excite/native/templates/pipelines
+      ref: main
+      file: aws/lambda/build-deploy/templates/prepare-docker-config.gitlab-ci.yml
+    - project: excite/native/templates/pipelines
+      ref: main
+      file: aws/lambda/build-deploy/templates/retag-push-ecr.gitlab-ci.yml
+    - project: excite/native/templates/pipelines
+      ref: main
+      file: aws/lambda/build-deploy/templates/deploy-lambda.gitlab-ci.yml
+    - project: excite/native/templates/pipelines
+      ref: main
+      file: aws/lambda/build-deploy/templates/update-version-dashboard.gitlab-ci.yml
+    - project: excite/native/templates/pipelines
+      ref: main
+      file: aws/lambda/build-deploy/templates/create-jira-tickets.gitlab-ci.yml
+    - project: excite/native/templates/pipelines
+      ref: main
+      file: aws/lambda/build-deploy/templates/transition-jira-tickets.gitlab-ci.yml
+    - project: excite/native/templates/pipelines
+      ref: main
+      file: aws/lambda/build-deploy/templates/comment-jira-tickets.gitlab-ci.yml
+    - project: excite/native/templates/pipelines
+      ref: main
+      file: aws/lambda/build-deploy/templates/update-jira-instructions.gitlab-ci.yml
+    - project: excite/native/templates/pipelines
+      ref: main
+      file: aws/lambda/build-deploy/templates/promote-to-rc.gitlab-ci.yml
+
+stages:
+    - deploy-staging
+    - post-deploy
+    - jira-workflow
+    - promote-to-rc
+
+# ---------------------------------------------------------------------------- #
+#                             Staging EU (stg_eu00)                            #
+# ---------------------------------------------------------------------------- #
+
+aws-credentials-staging-eu:
+    extends: .aws-credentials-template
+    stage: deploy-staging # Assuming a single staging deploy stage for now
+    variables:
+        HCV_URL: ${HCV_URL_EU}
+        GITLAB_PROJECT_ID: ${GITLAB_LAMBDA_PROJECT_ID}
+        AWS_CREDENTIAL_SCRIPT_PATH: ci-scripts/gitlab-ci-hcv.sh
+    environment:
+        name: stg_eu00
+    needs:
+        - job: docker-build
+          artifacts: false
+        - job: semantic-versioning
+          artifacts: false
+    rules:
+        - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE == "push"
+          changes:
+              - functions/**/*
+              - libs/**/*
+              - package.json
+              - nx.json
+          when: on_success
+        - when: never
+
+prepare-docker-config-staging-eu:
+    extends: .prepare-docker-config-template
+    stage: deploy-staging
+    variables:
+        AWS_REGION: eu-west-2
+        ECR_REGISTRY_URI: ${ECR_REGISTRY_URI_EU}
+    environment:
+        name: stg_eu00
+    needs:
+        - job: aws-credentials-staging-eu # Needs credentials from the corresponding env job
+          artifacts: false # Credentials are env vars, no artifact needed
+        - job: semantic-versioning
+          artifacts: false
+    rules:
+        - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE == "push"
+          changes:
+              - functions/**/*
+              - libs/**/*
+              - package.json
+              - nx.json
+          when: on_success
+        - when: never
+
+retag-push-ecr-staging-eu:
+    extends: .retag-push-ecr-template
+    stage: deploy-staging
+    variables:
+        ECR_REGISTRY_URI: ${ECR_REGISTRY_URI_EU}
+    environment:
+        name: stg_eu00
+    needs:
+        - job: prepare-docker-config-staging-eu # Needs merged docker config
+          artifacts: true
+        - job: semantic-versioning # Needs versions.json from semantic versioning
+          artifacts: true
+    rules:
+        - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE == "push"
+          changes:
+              - functions/**/*
+              - libs/**/*
+              - package.json
+              - nx.json
+          when: on_success
+        - when: never
+
+deploy-lambda-staging-eu:
+    extends: .deploy-lambda-template
+    stage: deploy-staging
+    variables:
+        AWS_REGION: eu-west-2
+        ECR_REGISTRY_URI: ${ECR_REGISTRY_URI_EU}
+    environment:
+        name: stg_eu00
+    needs:
+        - job: aws-credentials-staging-eu # Needs AWS env vars set
+          artifacts: false
+        - job: retag-push-ecr-staging-eu # Needs the lambda-ecr-mappings.json artifact
+          artifacts: true
+        - job: semantic-versioning
+          artifacts: true
+    rules:
+        - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE == "push"
+          changes:
+              - functions/**/*
+              - libs/**/*
+              - package.json
+              - nx.json
+          when: on_success
+        - when: never
+
+update-version-dashboard-staging-eu:
+    extends: .update-version-dashboard-template
+    stage: post-deploy
+    environment:
+        name: stg_eu00
+    needs:
+        - job: deploy-lambda-staging-eu
+          artifacts: false
+        - job: semantic-versioning
+          artifacts: true
+    rules:
+        - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE == "push"
+          changes:
+              - functions/**/*
+              - libs/**/*
+              - package.json
+              - nx.json
+          when: on_success
+        - when: never
+
+create-jira-tickets-staging-eu:
+    extends: .create-jira-tickets-template
+    stage: post-deploy
+    environment:
+        name: stg_eu00
+    needs:
+        - job: deploy-lambda-staging-eu
+          artifacts: false
+        - job: semantic-versioning
+          artifacts: true
+    rules:
+        - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE == "push"
+          changes:
+              - functions/**/*
+              - libs/**/*
+              - package.json
+              - nx.json
+          when: on_success
+        - when: never
+
+transition-deploy-pp-staging-eu:
+    extends: .transition-jira-tickets-deploy-pp-template
+    stage: jira-workflow
+    environment:
+        name: stg_eu00
+    variables:
+        NX_TARGET: transition-jira-tickets-deploy-pp-eu
+    needs:
+        - job: create-jira-tickets-staging-eu
+          artifacts: true
+    rules:
+        - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE == "push"
+          changes:
+              - functions/**/*
+              - libs/**/*
+              - package.json
+              - nx.json
+          when: on_success
+        - when: never
+
+update-jira-instructions-staging-eu:
+    extends: .update_jira_instructions_eu
+    stage: jira-workflow
+    environment:
+        name: stg_eu00
+    needs:
+        - job: create-jira-tickets-staging-eu
+          artifacts: true
+    rules:
+        - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE == "push"
+          changes:
+              - functions/**/*
+              - libs/**/*
+              - package.json
+              - nx.json
+          when: on_success
+        - when: never
+
+transition-pp-testing-staging-eu:
+    extends: .transition-jira-tickets-pp-testing-template
+    stage: jira-workflow
+    environment:
+        name: stg_eu00
+    variables:
+        NX_TARGET: transition-jira-tickets-pp-testing-eu
+    needs:
+        - job: transition-deploy-pp-staging-eu
+          artifacts: true
+    rules:
+        - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE == "push"
+          changes:
+              - functions/**/*
+              - libs/**/*
+              - package.json
+              - nx.json
+          when: on_success
+        - when: never
+
+comment-staging-eu:
+    extends: .comment-jira-tickets-staging-template
+    stage: jira-workflow
+    environment:
+        name: stg_eu00
+    variables:
+        NX_TARGET: comment-jira-tickets-staging-eu
+    needs:
+        - job: create-jira-tickets-staging-eu
+          artifacts: true
+    rules:
+        - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE == "push"
+          changes:
+              - functions/**/*
+              - libs/**/*
+              - package.json
+              - nx.json
+          when: on_success
+        - when: never
+
+# ---------------------------------------------------------------------------- #
+#                             Staging NA (stg_na03)                            #
+# ---------------------------------------------------------------------------- #
+
+# aws-credentials-staging-na:
+#     extends: .aws-credentials-template
+#     stage: deploy-staging
+#     variables:
+#         HCV_URL: ${HCV_URL_NA} # Use NA Vault URL if different
+#         GITLAB_PROJECT_ID: ${GITLAB_LAMBDA_PROJECT_ID}
+#         AWS_CREDENTIAL_SCRIPT_PATH: ci-scripts/gitlab-ci-hcv.sh
+#     environment:
+#         name: stg_na03 # New environment name
+#     needs:
+#         - job: docker-build
+#           artifacts: false
+#         - job: semantic-versioning
+#           artifacts: false
+#     rules:
+#         - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE == "push"
+#           changes:
+#               - functions/**/*
+#               - libs/**/*
+#               - package.json
+#               - nx.json
+#           when: on_success
+#         - when: never
+
+# prepare-docker-config-staging-na:
+#     extends: .prepare-docker-config-template
+#     stage: deploy-staging
+#     variables:
+#         AWS_REGION: us-east-1 # NA region
+#         ECR_REGISTRY_URI: ${ECR_REGISTRY_URI_NA} # NA ECR URI
+#     environment:
+#         name: stg_na03
+#     needs:
+#         - job: aws-credentials-staging-na # Needs NA credentials
+#           artifacts: false
+#         - job: semantic-versioning
+#           artifacts: false
+#     rules:
+#         - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE == "push"
+#           changes:
+#               - functions/**/*
+#               - libs/**/*
+#               - package.json
+#               - nx.json
+#           when: on_success
+#         - when: never
+
+# retag-push-ecr-staging-na:
+#     extends: .retag-push-ecr-template
+#     stage: deploy-staging
+#     variables:
+#         ECR_REGISTRY_URI: ${ECR_REGISTRY_URI_NA}
+#     environment:
+#         name: stg_na03
+#     needs:
+#         - job: prepare-docker-config-staging-na # Needs merged docker config
+#           artifacts: true
+#         - job: semantic-versioning # Needs versions.json from semantic versioning
+#           artifacts: true
+#     rules:
+#         - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE == "push"
+#           changes:
+#               - functions/**/*
+#               - libs/**/*
+#               - package.json
+#               - nx.json
+#           when: on_success
+#         - when: never
+
+# deploy-lambda-staging-na:
+#     extends: .deploy-lambda-template
+#     stage: deploy-staging
+#     variables:
+#         AWS_REGION: us-east-1
+#         ECR_REGISTRY_URI: ${ECR_REGISTRY_URI_NA}
+#     environment:
+#         name: stg_na03
+#     needs:
+#         - job: aws-credentials-staging-na # Needs AWS env vars set
+#           artifacts: false
+#         - job: retag-push-ecr-staging-na # Needs the lambda-ecr-mappings.json artifact
+#           artifacts: true
+#         - job: semantic-versioning
+#           artifacts: true
+#     rules:
+#         - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE == "push"
+#           changes:
+#               - functions/**/*
+#               - libs/**/*
+#               - package.json
+#               - nx.json
+#           when: on_success
+#         - when: never
+
+# update-version-dashboard-staging-na:
+#     extends: .update-version-dashboard-template
+#     stage: post-deploy
+#     environment:
+#         name: stg_na03
+#     needs:
+#         - job: deploy-lambda-staging-na
+#           artifacts: false
+#         - job: semantic-versioning
+#           artifacts: true
+#     rules:
+#         - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE == "push"
+#           changes:
+#               - functions/**/*
+#               - libs/**/*
+#               - package.json
+#               - nx.json
+#           when: on_success
+#         - when: never
+
+# create-jira-tickets-staging-na:
+#     extends: .create-jira-tickets-template
+#     stage: post-deploy
+#     environment:
+#         name: stg_na03
+#     needs:
+#         - job: deploy-lambda-staging-na
+#           artifacts: false
+#         - job: semantic-versioning
+#           artifacts: true
+#     rules:
+#         - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE == "push"
+#           changes:
+#               - functions/**/*
+#               - libs/**/*
+#               - package.json
+#               - nx.json
+#           when: on_success
+#         - when: never
+
+# transition-deploy-pp-staging-na:
+#     extends: .transition-jira-tickets-deploy-pp-template
+#     stage: jira-workflow
+#     environment:
+#         name: stg_na03
+#     variables:
+#         NX_TARGET: transition-jira-tickets-deploy-pp-na
+#     needs:
+#         - job: create-jira-tickets-staging-na
+#           artifacts: true
+#     rules:
+#         - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE == "push"
+#           changes:
+#               - functions/**/*
+#               - libs/**/*
+#               - package.json
+#               - nx.json
+#           when: on_success
+#         - when: never
+
+# update-jira-instructions-staging-na:
+#     extends: .update_jira_instructions_na
+#     stage: jira-workflow
+#     environment:
+#         name: stg_na03
+#     needs:
+#         - job: create-jira-tickets-staging-na
+#           artifacts: true
+#     rules:
+#         - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE == "push"
+#           changes:
+#               - functions/**/*
+#               - libs/**/*
+#               - package.json
+#               - nx.json
+#           when: on_success
+#         - when: never
+
+# transition-pp-testing-staging-na:
+#     extends: .transition-jira-tickets-pp-testing-template
+#     stage: jira-workflow
+#     environment:
+#         name: stg_na03
+#     variables:
+#         NX_TARGET: transition-jira-tickets-pp-testing-na
+#     needs:
+#         - job: transition-deploy-pp-staging-na
+#           artifacts: true
+#     rules:
+#         - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE == "push"
+#           changes:
+#               - functions/**/*
+#               - libs/**/*
+#               - package.json
+#               - nx.json
+#           when: on_success
+#         - when: never
+
+# comment-staging-na:
+#     extends: .comment-jira-tickets-staging-template
+#     stage: jira-workflow
+#     environment:
+#         name: stg_na03
+#     variables:
+#         NX_TARGET: comment-jira-tickets-staging-na
+#     needs:
+#         - job: create-jira-tickets-staging-na
+#           artifacts: true
+#     rules:
+#         - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE == "push"
+#           changes:
+#               - functions/**/*
+#               - libs/**/*
+#               - package.json
+#               - nx.json
+#           when: on_success
+#         - when: never
+
+# ---------------------------------------------------------------------------- #
+#                             Promote to RC                                    #
+# ---------------------------------------------------------------------------- #
+
+promote-to-rc-build-artifacts:
+    extends: .promote-to-rc-template
+    stage: promote-to-rc
+    needs:
+        - job: transition-pp-testing-staging-eu
+          artifacts: true
+        # - job: transition-pp-testing-staging-na
+        #   artifacts: true
+        - job: semantic-versioning
+          artifacts: true
+    rules:
+        - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE == "push"
+          changes:
+              - functions/**/*
+              - libs/**/*
+              - package.json
+              - nx.json
+          when: on_success
+        - when: never

@@ -1,0 +1,155 @@
+---
+# Template for transitioning Jira REL tickets through deployment states
+
+include:
+    - project: excite/native/templates/pipelines
+      ref: main
+      file: node/refs.gitlab-ci.yml
+
+.transition-jira-tickets-deploy-pp-template:
+    stage: post-deploy
+    image: ${NODE_20_INTERNAL_CURRENT}
+    variables:
+        # These will be overridden by specific job implementations
+        NX_TARGET: transition-jira-tickets-deploy-pp-eu
+    before_script:
+        - !reference [.atg_npm_setup, before_script]
+    script: |
+        yarn install
+
+        echo "Transitioning Jira tickets to Deploy to PP state"
+        echo "Environment: ${CI_ENVIRONMENT_NAME}"
+        echo "Using Nx target: ${NX_TARGET}"
+        echo "# Transition tickets to Deploy to PP state"
+        if ! npx nx run scripts:${NX_TARGET}; then
+            echo "❌ Failed to transition tickets"
+            exit 1
+        fi
+        echo "✅ Successfully transitioned tickets to Deploy to PP state"
+    artifacts:
+        paths:
+            - versions.json
+        expire_in: 1 week
+        when: always
+    rules:
+        - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE == "push"
+          when: on_success
+
+.transition-jira-tickets-pp-testing-template:
+    stage: post-deploy
+    image: ${NODE_20_INTERNAL_CURRENT}
+    variables:
+        # These will be overridden by specific job implementations
+        NX_TARGET: transition-jira-tickets-pp-testing-eu
+    before_script:
+        - !reference [.atg_npm_setup, before_script]
+    script: |
+        yarn install
+
+        echo "Transitioning Jira tickets to PP Testing state"
+        echo "Environment: ${CI_ENVIRONMENT_NAME}"
+        echo "Using Nx target: ${NX_TARGET}"
+        echo "# Transition tickets to PP Testing state"
+        if ! npx nx run scripts:${NX_TARGET}; then
+            echo "❌ Failed to transition tickets"
+            exit 1
+        fi
+        echo "✅ Successfully transitioned tickets to PP Testing state"
+    artifacts:
+        paths:
+            - versions.json
+        expire_in: 1 week
+        when: always
+    rules:
+        - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE == "push"
+          when: on_success
+
+.transition-jira-tickets-deploying-template:
+    stage: post-deploy
+    image: ${NODE_20_INTERNAL_CURRENT}
+    allow_failure: true
+    variables:
+        # These will be overridden by specific job implementations
+        NX_TARGET: transition-jira-tickets-deploying-eu
+    before_script:
+        - !reference [.atg_npm_setup, before_script]
+    script: |
+        yarn install
+
+        echo "Transitioning Jira tickets to Deploying state"
+        echo "Environment: ${CI_ENVIRONMENT_NAME}"
+        echo "Using Nx target: ${NX_TARGET}"
+        echo "# Transition tickets to Deploying state"
+        if ! npx nx run scripts:${NX_TARGET}; then
+            echo "❌ Failed to transition tickets"
+            exit 1
+        fi
+        echo "✅ Successfully transitioned tickets to Deploying state"
+    artifacts:
+        paths:
+            - versions.json
+        expire_in: 1 week
+        when: always
+    rules:
+        - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE == "push"
+          when: on_success
+
+.transition-jira-tickets-resolved-template:
+    stage: post-deploy
+    image: ${NODE_20_INTERNAL_CURRENT}
+    allow_failure: true
+    variables:
+        # These will be overridden by specific job implementations
+        NX_TARGET: transition-jira-tickets-resolved-eu
+    before_script:
+        - !reference [.atg_npm_setup, before_script]
+    script: |
+        yarn install
+
+        echo "Transitioning Jira tickets to Resolved state"
+        echo "Environment: ${CI_ENVIRONMENT_NAME}"
+        echo "Using Nx target: ${NX_TARGET}"
+        echo "# Transition tickets to Resolved state"
+        if ! npx nx run scripts:${NX_TARGET}; then
+            echo "❌ Failed to transition tickets"
+            exit 1
+        fi
+        echo "✅ Successfully transitioned tickets to Resolved state"
+    artifacts:
+        paths:
+            - versions.json
+        expire_in: 1 week
+        when: always
+    rules:
+        - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE == "push"
+          when: on_success
+
+.transition-jira-tickets-closed-template:
+    stage: post-deploy
+    image: ${NODE_20_INTERNAL_CURRENT}
+    allow_failure: true
+    variables:
+        # These will be overridden by specific job implementations
+        NX_TARGET: transition-jira-tickets-closed-eu
+    before_script:
+        - !reference [.atg_npm_setup, before_script]
+    script: |
+        yarn install
+
+        echo "Transitioning Jira tickets to Closed state"
+        echo "Environment: ${CI_ENVIRONMENT_NAME}"
+        echo "Using Nx target: ${NX_TARGET}"
+        echo "# Transition tickets to Closed state"
+        if ! npx nx run scripts:${NX_TARGET}; then
+            echo "❌ Failed to transition tickets"
+            exit 1
+        fi
+        echo "✅ Successfully transitioned tickets to Closed state"
+    artifacts:
+        paths:
+            - versions.json
+        expire_in: 1 week
+        when: always
+    rules:
+        - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE == "push"
+          when: on_success

@@ -1,0 +1,131 @@
+---
+# this job will connect to vault using an approle role-id and approle secret-id, then based on the AWS_VAULT_STS_ROLE_ARN it'll request temporary AWS credentials.
+# IMPORTANT SETUP
+# In your CICD Variables (settings>CICD>variables>expand) you need to create the following: VAULT_ROLE_ID, VAULT_SECRET_ID, DOCKER_AUTH_CONFIG
+# DOCKER_AUTH_CONFIG with a value like:
+# {
+#   "auths": {
+#     "gamesys-gnlpeg-docker.artifactory.gamesys.co.uk/docker-utils": {
+#       "auth": "<get from your artifactory user>",
+#       "email": "<set as e-mail for your artifactory user>"
+#     }
+#   }
+# }
+
+variables:
+    AWS_REGION: us-east-1
+    VAULT_ADDR: https://vault.stg.root.pgt.gaia
+    VAULT_STS_PATH_STG: SEC.GG.HCV.Sportsbook/aws/gsys_master_uk_primary_sportsbook_stg_na01/sts/role_u_aws_vault_loginmanager_r_sportsbook_application_deployment
+    VAULT_STS_PATH_PROD: SEC.GG.HCV.Sportsbook/aws/gsys_master_uk_primary_sportsbook_prod_na00/sts/role_u_aws_vault_loginmanager_r_sportsbook_application_deployment
+    AWS_VAULT_STS_ROLE_ARN_STG: arn:aws:iam::735026389883:role/r_sportsbook_application_deployment
+    AWS_VAULT_STS_ROLE_ARN_PROD: arn:aws:iam::096404475816:role/r_sportsbook_application_deployment
+
+default:
+    tags:
+        - docker
+
+stages:
+    - aws_auth
+    - aws_ls
+    - s3-sync
+
+sync-with-s3-stg:
+    stage: s3-sync
+    image: ${BUILD_ARTIFACTORY}/config-cli:latest
+    variables:
+        GIT_STRATEGY: clone
+    script:
+        - aws --version
+        - NATIVE_BUCKET=$(aws s3 ls | grep native-config | cut -d " " -f 3)
+        - echo $NATIVE_BUCKET
+        - sh ./find_versions.sh configs merged-files
+        - aws s3 sync merged-files s3://$NATIVE_BUCKET/$PLATFORM --delete --exclude ".*/*" --exclude ".*" --exclude "*/prod/*"
+    needs:
+        - [aws_hcv_auth_stg]
+    tags:
+        - deploy-small
+    only:
+        refs:
+            - main
+
+sync-with-s3-prod:
+    stage: s3-sync
+    image: ${BUILD_ARTIFACTORY}/config-cli:latest
+    variables:
+        GIT_STRATEGY: clone
+    script:
+        - aws --version
+        - NATIVE_BUCKET=$(aws s3 ls | grep native-config | cut -d " " -f 3)
+        - echo $NATIVE_BUCKET
+        - sh ./find_versions.sh configs merged-files
+        - aws s3 sync merged-files s3://$NATIVE_BUCKET/$PLATFORM --delete --exclude ".*/*" --exclude ".*"
+    needs:
+        - [aws_hcv_auth_prod]
+    when: manual
+    tags:
+        - deploy-small
+    only:
+        refs:
+            - main
+
+aws_hcv_auth_stg:
+    stage: aws_auth
+    image: gamesys-gnlpeg-docker.artifactory.gamesys.co.uk/docker-utils:1.0.0
+    artifacts:
+        reports:
+            dotenv: aws_auth.env
+    script:
+        - set +x
+    # get vault token
+        - |
+          VAULT_TOKEN=$(curl -s --cacert /etc/ssl/certs/gamesys-ca.crt -s -H 'Content-Type: application/json' -X POST -d '{"role_id": "'"$VAULT_ROLE_ID"'", "secret_id": "'"$VAULT_SECRET_ID"'"}' $VAULT_ADDR/v1/auth/approle/login | jq -r '.auth.client_token')
+        - echo $VAULT_TOKEN
+        - |
+          AWS_ACCESS_CREDENTIALS=$(curl -s --cacert /etc/ssl/certs/gamesys-ca.crt -X POST --header "X-Vault-Token: $VAULT_TOKEN" "$VAULT_ADDR/v1/$VAULT_STS_PATH_STG?role_arn=$AWS_VAULT_STS_ROLE_ARN_STG")
+        - AWS_ACCESS_KEY_ID=$(echo $AWS_ACCESS_CREDENTIALS | jq -r '.data.access_key')
+        - AWS_SECRET_ACCESS_KEY=$(echo $AWS_ACCESS_CREDENTIALS | jq -r '.data.secret_key')
+        - AWS_SESSION_TOKEN=$(echo $AWS_ACCESS_CREDENTIALS | jq -r '.data.security_token')
+        - echo "authorized against $VAULT_STS_PATH_STG"
+    # send outputs to artifacts so they can be accessed by other jobs
+        - echo "AWS_ACCESS_KEY_ID=$AWS_ACCESS_KEY_ID" >> aws_auth.env
+        - echo "AWS_SECRET_ACCESS_KEY=$AWS_SECRET_ACCESS_KEY" >> aws_auth.env
+        - echo "AWS_SESSION_TOKEN=$AWS_SESSION_TOKEN" >> aws_auth.env
+    tags:
+        - deploy-small
+
+aws_hcv_auth_prod:
+    stage: aws_auth
+    image: gamesys-gnlpeg-docker.artifactory.gamesys.co.uk/docker-utils:1.0.0
+    artifacts:
+        reports:
+            dotenv: aws_auth.env
+    when: manual
+    script:
+        - set +x
+    # get vault token
+        - |
+          VAULT_TOKEN=$(curl -s --cacert /etc/ssl/certs/gamesys-ca.crt -s -H 'Content-Type: application/json' -X POST -d '{"role_id": "'"$VAULT_ROLE_ID"'", "secret_id": "'"$VAULT_SECRET_ID"'"}' $VAULT_ADDR/v1/auth/approle/login | jq -r '.auth.client_token')
+        - echo $VAULT_TOKEN
+        - |
+          AWS_ACCESS_CREDENTIALS=$(curl -s --cacert /etc/ssl/certs/gamesys-ca.crt -X POST --header "X-Vault-Token: $VAULT_TOKEN" "$VAULT_ADDR/v1/$VAULT_STS_PATH_PROD?role_arn=$AWS_VAULT_STS_ROLE_ARN_PROD")
+        - AWS_ACCESS_KEY_ID=$(echo $AWS_ACCESS_CREDENTIALS | jq -r '.data.access_key')
+        - AWS_SECRET_ACCESS_KEY=$(echo $AWS_ACCESS_CREDENTIALS | jq -r '.data.secret_key')
+        - AWS_SESSION_TOKEN=$(echo $AWS_ACCESS_CREDENTIALS | jq -r '.data.security_token')
+        - echo "authorized against $VAULT_STS_PATH_PROD"
+    # send outputs to artifacts so they can be accessed by other jobs
+        - echo "AWS_ACCESS_KEY_ID=$AWS_ACCESS_KEY_ID" >> aws_auth.env
+        - echo "AWS_SECRET_ACCESS_KEY=$AWS_SECRET_ACCESS_KEY" >> aws_auth.env
+        - echo "AWS_SESSION_TOKEN=$AWS_SESSION_TOKEN" >> aws_auth.env
+    tags:
+        - deploy-small
+
+# do aws stuff
+aws_s3_ls:
+    stage: aws_ls
+    image: registry.gitlab.com/gitlab-org/cloud-deploy/aws-base:latest
+    script:
+        - set +x
+        - echo "AWS_REGION is $AWS_REGION"
+        - aws s3 ls
+    tags:
+        - deploy-small

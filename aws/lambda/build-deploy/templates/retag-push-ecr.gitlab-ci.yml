@@ -1,0 +1,114 @@
+---
+# pipelines/aws/lambda/build-deploy/templates/retag-push-ecr.gitlab-ci.yml
+# Template for retagging Docker images from Artifactory and pushing to ECR
+
+# This template job defines the core logic for pulling images based on versions.json,
+# retagging them for ECR, and pushing them. It also creates a mapping file.
+# It expects the following variables to be defined by the extending job:
+# - ECR_REGISTRY_URI: The full URI of the target ECR registry.
+# - CI_ENVIRONMENT_NAME: Provided by GitLab.
+# - BUILD_ARTIFACTORY: Base URL for the source Artifactory registry.
+# It also expects artifacts:
+# - docker-config.json from a 'prepare-docker-config' type job.
+# - versions.json from a 'semantic-versioning' type job.
+
+.retag-push-ecr-template:
+    image:
+        name: ${DIND_20_NODE_20}
+    variables:
+    # Expected environment-specific overrides
+        ECR_REGISTRY_URI: '' # Must be provided by extending job
+    # BUILD_ARTIFACTORY is expected to be available globally or set at the group/project level
+    # DIND specific variables
+        DOCKER_DRIVER: overlay2
+        DOCKER_HOST: tcp://127.0.0.1:2375
+        DOCKER_TLS_CERTDIR: ''
+    services:
+        - name: docker:20.10.21-dind
+          command: [--tls=false]
+    before_script:
+    # Install jq for JSON processing
+        - apk add --no-cache jq
+    # Setup Docker config using the artifact from the prepare step
+        - mkdir -p ~/.docker
+        - cp docker-config.json ~/.docker/config.json
+        - echo "Using merged Docker config (from artifact) for Artifactory and ECR."
+        - cat ~/.docker/config.json | jq '.auths | keys' # Verify registries are present
+    script:
+        - |
+          echo "Reading versions.json and processing images for ${CI_ENVIRONMENT_NAME}"
+          set -euo pipefail
+
+          if [ -z "${ECR_REGISTRY_URI}" ]; then echo "Error: ECR_REGISTRY_URI is not set." >&2; exit 1; fi
+          if [ -z "${BUILD_ARTIFACTORY}" ]; then echo "Error: BUILD_ARTIFACTORY is not set." >&2; exit 1; fi
+
+          # Initialize an empty mappings JSON object
+          echo "{}" > lambda-ecr-mappings.json
+
+          # Check for versions.json artifact
+          if [ ! -f versions.json ]; then
+            echo "Error: versions.json artifact not found!" >&2
+            exit 1
+          fi
+
+          # Use jq to iterate over the keys (project names) in versions.json
+          jq -r 'keys[]' versions.json | while IFS= read -r IMAGE_BASE_NAME; do
+            # Use jq to extract the version and folder for the current project name
+            IMAGE_TAG=$(jq -r --arg name "$IMAGE_BASE_NAME" '.[$name].version' versions.json)
+            FOLDER_NAME=$(jq -r --arg name "$IMAGE_BASE_NAME" '.[$name].folder' versions.json)
+
+            # Validate extracted values
+            if [ -z "$IMAGE_BASE_NAME" ] || [ "$IMAGE_BASE_NAME" == "null" ]; then echo "Warning: Skipping entry with invalid project name." >&2; continue; fi
+            if [ -z "$IMAGE_TAG" ] || [ "$IMAGE_TAG" == "null" ]; then echo "Warning: Skipping project '$IMAGE_BASE_NAME' due to missing version." >&2; continue; fi
+            if [ -z "$FOLDER_NAME" ] || [ "$FOLDER_NAME" == "null" ]; then echo "Warning: Skipping project '$IMAGE_BASE_NAME' due to missing folder name." >&2; continue; fi
+
+            # --- Get actual Lambda name from .deployment file --- (relative to repo root)
+            DEPLOYMENT_FILE_PATH="functions/${FOLDER_NAME}/.deployment"
+            if [ ! -f "${DEPLOYMENT_FILE_PATH}" ]; then
+              echo "Warning: Skipping project '$IMAGE_BASE_NAME'. Deployment file not found at '${DEPLOYMENT_FILE_PATH}'." >&2
+              continue
+            fi
+            ACTUAL_LAMBDA_NAME=$(head -n 1 "${DEPLOYMENT_FILE_PATH}" | xargs)
+            if [ -z "${ACTUAL_LAMBDA_NAME}" ]; then
+              echo "Warning: Skipping project '$IMAGE_BASE_NAME'. Could not read non-empty function name from '${DEPLOYMENT_FILE_PATH}'." >&2
+              continue
+            fi
+            # --- End get actual Lambda name ---
+
+            # Create new ECR tag format: <lambda-name>-<version>
+            ECR_TAG="${ACTUAL_LAMBDA_NAME}-${IMAGE_TAG}"
+
+            # Construct full image paths
+            ARTIFACTORY_IMAGE="${BUILD_ARTIFACTORY}/personalised-lobby/${IMAGE_BASE_NAME}:${IMAGE_TAG}"
+            ECR_IMAGE="${ECR_REGISTRY_URI}:${ECR_TAG}"
+
+            echo "Processing Function: ${IMAGE_BASE_NAME} (Actual Lambda: ${ACTUAL_LAMBDA_NAME}), Version/Tag: ${IMAGE_TAG}"
+            echo "  Artifactory Source: ${ARTIFACTORY_IMAGE}"
+            echo "  ECR Target: ${ECR_IMAGE}"
+
+            echo "  Pulling from Artifactory..."
+            docker pull "${ARTIFACTORY_IMAGE}"
+
+            echo "  Retagging for ECR..."
+            docker tag "${ARTIFACTORY_IMAGE}" "${ECR_IMAGE}"
+
+            echo "  Pushing to ECR..."
+            docker push "${ECR_IMAGE}"
+
+            # Add mapping: ACTUAL_LAMBDA_NAME -> ECR_TAG
+            TEMP_MAPPINGS=$(mktemp)
+            jq --arg lambda "${ACTUAL_LAMBDA_NAME}" --arg tag "${ECR_TAG}" \
+               '. + {($lambda): $tag}' lambda-ecr-mappings.json > "${TEMP_MAPPINGS}"
+            mv "${TEMP_MAPPINGS}" lambda-ecr-mappings.json
+
+            echo "  Added mapping ${ACTUAL_LAMBDA_NAME} -> ${ECR_TAG}"
+          done
+
+          echo "Created Lambda to ECR tag mappings (lambda-ecr-mappings.json):"
+          cat lambda-ecr-mappings.json | jq .
+
+    artifacts:
+        paths:
+            - lambda-ecr-mappings.json
+        expire_in: 365 day # Keep mapping for reference
+  # Stage, environment, needs, and rules must be defined by the extending job

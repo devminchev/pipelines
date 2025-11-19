@@ -1,0 +1,39 @@
+---
+# pipelines/aws/lambda/build-deploy/templates/rules.gitlab-ci.yml
+# Defines reusable rule sets for pipeline job execution control
+
+# Rules for standard pipeline jobs (push/MR triggers, not manual web triggers)
+.rules_template__default_pipeline:
+    rules:
+    # Prevent running on manual web triggers
+        - if: $CI_PIPELINE_SOURCE == "web"
+          when: never
+    # Allow running on push events (e.g., to default branch, can be refined further)
+        - if: $CI_PIPELINE_SOURCE == "push"
+          when: on_success
+    # Allow running on merge request events
+        - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+          when: on_success
+    # Add other triggers (schedules, etc.) here if needed for specific jobs
+    # If no other rules match, the default is usually to not run.
+
+# Rules for the production mapping generation job
+.rules_template__prod_prepare_job:
+    rules:
+    # Only run on manual web trigger when specific variables are present
+        - if: $CI_PIPELINE_SOURCE == "web" && $PROD_DEPLOY_ENVIRONMENTS && $PROD_VERSIONS_JSON
+          when: on_success
+    # Prevent running in all other cases
+        - when: never
+
+# Base rules for production deployment jobs (per environment)
+# Requires the extending job to define $TARGET_PROD_ENV
+.rules_template__prod_deploy_job_base:
+    rules:
+    # Only run on manual web trigger, with variables, AND if the target env is in the list
+    # Note: GitLab CI regex doesn't support lookarounds, so we check comma boundaries.
+    # The $TARGET_PROD_ENV variable MUST be defined in the job extending this.
+        - if: $CI_PIPELINE_SOURCE == "web" && $PROD_DEPLOY_ENVIRONMENTS && $PROD_VERSIONS_JSON && $PROD_DEPLOY_ENVIRONMENTS =~ /(^|,)$TARGET_PROD_ENV(,|$)/
+          when: on_success
+    # Prevent running in all other cases
+        - when: never

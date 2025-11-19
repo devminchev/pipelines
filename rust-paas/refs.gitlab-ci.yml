@@ -1,0 +1,16 @@
+---
+.atg_rust_setup:
+    before_script:
+        - echo "${ATG_CARGO_CONFIG}" > $CARGO_HOME/config.toml
+        - echo "${ATG_CARGO_CREDENTIALS}" > $CARGO_HOME/credentials
+
+.igaming_docker_setup:
+    before_script:
+        - until docker info >/dev/null 2>&1; do echo "Waiting for Docker daemon..."; sleep 1; done
+        - docker login $BUILD_ARTIFACTORY_IGAMING -u $JFROG_AUTH_USER -p $JFROG_AUTH_TOKEN
+        - docker login gamesys-native-docker-build.artifactory.gamesys.co.uk -u $JFROG_AUTH_USER -p $JFROG_AUTH_TOKEN
+        - docker login gamesys-ps-private-docker-build.artifactory.gamesys.co.uk -u $JFROG_AUTH_USER -p $JFROG_AUTH_TOKEN
+        - docker login dockerhub-proxy.artifactory.gamesys.co.uk -u $NW_DOCKER_USER -p $NW_DOCKER_PASS
+        - docker login registry-redhat-io.artifactory.gamesys.co.uk -u $NW_DOCKER_USER -p $NW_DOCKER_PASS
+        - docker login excite-devex-docker-release.artifactory.gamesys.co.uk -u $NW_DOCKER_USER -p $NW_DOCKER_PASS
+        - docker login gamesys-gnlpeg-docker.artifactory.gamesys.co.uk -u $JFROG_AUTH_USER -p $JFROG_AUTH_TOKEN

@@ -1,0 +1,25 @@
+---
+# ---------------------------------------------------------------------------- #
+#                              PROMOTE TO RELEASE                              #
+# ---------------------------------------------------------------------------- #
+
+# ---------------------------------------------------------------------------- #
+#                                     JOBS                                     #
+# ---------------------------------------------------------------------------- #
+
+# ------------------------ PUSH TO RELEASE ARTIFACTORY ----------------------- #
+
+push-to-release-artifactory:
+    image: ${DOCKERHUB_PROXY}/curlimages/curl:8.1.2
+    stage: promote-to-release
+    script:
+        - |
+          curl -u sys_native-cicd-ro:${ARTIFACTORY_PASS} \
+            --header "Content-Type: application/json" \
+            --request POST \
+            --data "{ \"targetRepo\" : \"${ARTIFACTORY_RELEASE_BUCKET}\", \"dockerRepository\" : \"${REPOSITORY}\", \"tag\" : \"${CI_COMMIT_TAG}\", \"copy\": \"true\" }" \
+            "https://artifactory.gamesys.co.uk/artifactory/api/docker/${ARTIFACTORY_RC_BUCKET}/v2/promote"
+    tags:
+        - deploy-small
+    rules:
+        - if: $CI_COMMIT_REF_NAME =~ /^(.*@)?v?(\d+(?:\.\d+)*)$/ && $CI_PIPELINE_SOURCE != "parent_pipeline"

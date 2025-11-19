@@ -1,0 +1,77 @@
+---
+# ---------------------------------------------------------------------------- #
+#                                 CHECKS STAGE                                 #
+# ---------------------------------------------------------------------------- #
+
+# ---------------------------------------------------------------------------- #
+#                                   INCLUDES                                   #
+# ---------------------------------------------------------------------------- #
+
+include:
+    - project: excite/native/templates/pipelines
+      ref: main
+      file: node/refs.gitlab-ci.yml
+
+    - project: excite/native/templates/pipelines
+      ref: main
+      file: node/vars.gitlab-ci.yml
+
+# ---------------------------------------------------------------------------- #
+#                                     JOBS                                     #
+# ---------------------------------------------------------------------------- #
+
+test:
+    stage: build-and-test
+    image: ${NODE_20_INTERNAL_CURRENT}
+    variables:
+        GIT_STRATEGY: clone
+        GIT_DEPTH: 0
+    before_script:
+        - !reference [.atg_npm_setup, before_script]
+    script:
+        - just deps
+        - just test
+    needs: [pre-commit]
+    tags:
+        - deploy-medium
+    rules:
+        - if: $CI_PIPELINE_SOURCE == "web"
+          when: never
+        - if: ($CI_PIPELINE_SOURCE == 'merge_request_event' || $CI_COMMIT_BRANCH == "main") && $CI_PIPELINE_SOURCE != "parent_pipeline"
+
+lint:
+    stage: build-and-test
+    image: ${NODE_20_INTERNAL_CURRENT}
+    variables:
+        GIT_STRATEGY: clone
+        GIT_DEPTH: 0
+    before_script:
+        - !reference [.atg_npm_setup, before_script]
+    script:
+        - just deps
+        - just lint
+    needs: [pre-commit]
+    tags:
+        - deploy-medium
+    rules:
+        - if: $CI_PIPELINE_SOURCE == "web"
+          when: never
+        - if: ($CI_PIPELINE_SOURCE == 'merge_request_event' || $CI_COMMIT_BRANCH == "main") && $CI_PIPELINE_SOURCE != "parent_pipeline"
+
+
+sam-build:
+    stage: build-and-test
+    image: ${NODE_20_INTERNAL_CURRENT}
+    variables:
+        GIT_STRATEGY: clone
+    before_script:
+        - !reference [.atg_npm_setup, before_script]
+    script:
+        - sam build
+    needs: [pre-commit]
+    tags:
+        - deploy-medium
+    rules:
+        - if: $CI_PIPELINE_SOURCE == "web"
+          when: never
+        - if: $CI_PIPELINE_SOURCE == 'merge_request_event' && $CI_PIPELINE_SOURCE != "parent_pipeline"

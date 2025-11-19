@@ -1,0 +1,41 @@
+---
+# Template for updating Jira instructions
+
+include:
+    - project: excite/native/templates/pipelines
+      ref: main
+      file: node/refs.gitlab-ci.yml
+
+.update_jira_instructions_eu:
+    stage: jira-workflow
+    image: ${NODE_20_INTERNAL_CURRENT}
+    allow_failure: true
+    before_script:
+        - !reference [.atg_npm_setup, before_script]
+    script:
+        - yarn install
+        - echo "Updating deployment and rollback instructions for EU REL tickets..."
+        - cat versions.json | npx nx run scripts:update-jira-instructions-eu
+    artifacts:
+        when: always
+        paths:
+            - versions.json
+        expire_in: 1 hour
+    interruptible: true
+
+# .update_jira_instructions_na:
+#     stage: jira-workflow
+#     image: ${NODE_20_INTERNAL_CURRENT}
+#     allow_failure: true
+#     before_script:
+#         - !reference [.atg_npm_setup, before_script]
+#     script:
+#         - yarn install
+#         - echo "Updating deployment and rollback instructions for NA REL tickets..."
+#         - cat versions.json | npx nx run scripts:update-jira-instructions-na
+#     artifacts:
+#         when: always
+#         paths:
+#             - versions.json
+#         expire_in: 1 hour
+#     interruptible: true

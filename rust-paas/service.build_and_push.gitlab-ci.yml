@@ -1,0 +1,59 @@
+---
+# ---------------------------------------------------------------------------- #
+#                                 PUBLISH STAGE                                #
+# ---------------------------------------------------------------------------- #
+
+include:
+    - project: excite/native/templates/pipelines
+      ref: main
+      file: rust-paas/refs.gitlab-ci.yml
+
+# ---------------------------------------------------------------------------- #
+#                                     JOBS                                     #
+# ---------------------------------------------------------------------------- #
+
+# ------------------------- PUSH TO BUILD ARTIFACTORY ------------------------ #
+
+build-and-push:
+    stage: publish
+    image: ${DOCKER_DIND_24}
+    services:
+        - name: docker:24.0.5-dind
+    variables:
+        GIT_STRATEGY: clone
+        GIT_DEPTH: 0
+        DOCKER_DRIVER: overlay2
+        DOCKER_HOST: tcp://docker:2376
+        DOCKER_TLS_VERIFY: 1
+        DOCKER_CERT_PATH: $DOCKER_TLS_CERTDIR/client
+        DOCKER_TLS_CERTDIR: /certs
+    before_script:
+        - !reference [.atg_rust_setup, before_script]
+        - !reference [.igaming_docker_setup, before_script]
+        - docker --version
+    script:
+        - |
+            ARTIFACT_VERSION=$(cat version.txt)
+            echo ${ARTIFACT_VERSION}
+            cp $CARGO_HOME/config.toml .
+            cp $CARGO_HOME/credentials .
+            docker -v
+            docker build --build-arg RUST_VERSION=${RUST_VERSION} -t "${BUILD_ARTIFACTORY_IGAMING}/${REPOSITORY}:${ARTIFACT_VERSION}" .
+            docker images
+            docker push ${BUILD_ARTIFACTORY_IGAMING}/${REPOSITORY}:${ARTIFACT_VERSION}
+
+            echo "COMPONENT_VERSION=${ARTIFACT_VERSION}" >> check_image_in_artifactory.env
+
+    needs: [pre-tag]
+    artifacts:
+        reports:
+            dotenv: check_image_in_artifactory.env
+    tags:
+        - deploy-medium
+    retry:
+        max: 2
+        when:
+        - runner_system_failure
+        - stuck_or_timeout_failure
+    rules:
+    - if: $CI_COMMIT_BRANCH == "main" && $CI_PIPELINE_SOURCE != "parent_pipeline" 

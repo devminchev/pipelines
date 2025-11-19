@@ -1,0 +1,83 @@
+---
+.generate-mappings-template:
+  script:
+    - |
+      set -euo pipefail
+      if [ ! -f versions.json ] && [ -n "${PROD_VERSIONS_JSON:-}" ]; then
+        if ! echo "$PROD_VERSIONS_JSON" | jq empty; then
+          echo "ERROR: PROD_VERSIONS_JSON does not contain valid JSON." >&2
+          exit 1
+        fi
+        echo "$PROD_VERSIONS_JSON" > versions.json
+      fi
+
+      if [ ! -f versions.json ]; then
+        echo "ERROR: versions.json file not found! It must be created before this script runs." >&2
+        exit 1
+      fi
+      cat versions.json | jq .
+
+      # Initialize an empty mappings JSON object
+      echo "{}" > lambda-ecr-mappings.json
+      echo "DEBUG: Created empty lambda-ecr-mappings.json"
+
+      echo "DEBUG: Iterating over keys in versions.json"
+      while IFS= read -r IMAGE_BASE_NAME; do
+        IMAGE_TAG=$(jq -r --arg name "$IMAGE_BASE_NAME" '.[$name].version' versions.json)
+        FOLDER_NAME=$(jq -r --arg name "$IMAGE_BASE_NAME" '.[$name].folder' versions.json)
+
+        if [ -z "$IMAGE_BASE_NAME" ] || [ "$IMAGE_BASE_NAME" == "null" ]; then
+          echo "WARNING: Skipping entry with invalid project name." >&2
+          continue
+        fi
+        if [ -z "$IMAGE_TAG" ] || [ "$IMAGE_TAG" == "null" ]; then
+          echo "WARNING: Skipping project '$IMAGE_BASE_NAME' due to missing version." >&2
+          continue
+        fi
+        if [ -z "$FOLDER_NAME" ] || [ "$FOLDER_NAME" == "null" ]; then
+          echo "WARNING: Skipping project '$IMAGE_BASE_NAME' due to missing folder name." >&2
+          continue
+        fi
+
+        DEPLOYMENT_FILE_PATH="functions/${FOLDER_NAME}/.deployment"
+        if [ ! -f "${DEPLOYMENT_FILE_PATH}" ]; then
+          echo "WARNING: Skipping project '$IMAGE_BASE_NAME'. Deployment file not found at '${DEPLOYMENT_FILE_PATH}'." >&2
+          continue
+        fi
+        ACTUAL_LAMBDA_NAME=$(head -n 1 "${DEPLOYMENT_FILE_PATH}" | xargs)
+        if [ -z "${ACTUAL_LAMBDA_NAME}" ]; then
+          echo "WARNING: Skipping project '$IMAGE_BASE_NAME'. Could not read non-empty function name from '${DEPLOYMENT_FILE_PATH}'." >&2
+          continue
+        fi
+
+        ECR_TAG="${ACTUAL_LAMBDA_NAME}-${IMAGE_TAG}"
+
+        echo "INFO: Adding mapping: ${ACTUAL_LAMBDA_NAME} -> ${ECR_TAG}"
+        TEMP_MAPPINGS=$(mktemp)
+        jq --arg lambda "${ACTUAL_LAMBDA_NAME}" --arg tag "${ECR_TAG}" \
+           '. + {($lambda): $tag}' lambda-ecr-mappings.json > "${TEMP_MAPPINGS}"
+        mv "${TEMP_MAPPINGS}" lambda-ecr-mappings.json
+
+        echo "DEBUG: Current lambda-ecr-mappings.json content:"
+        cat lambda-ecr-mappings.json | jq .
+      done < <(jq -r 'keys[]' versions.json)
+
+      # Safety guard: ensure file was actually created
+      if [ ! -s lambda-ecr-mappings.json ]; then
+        echo "ERROR: lambda-ecr-mappings.json was not generated or is empty." >&2
+        exit 2
+      fi
+
+      echo "INFO: Final Lambda to ECR tag mappings (lambda-ecr-mappings.json):"
+      cat lambda-ecr-mappings.json | jq .
+
+      echo "DEBUG: Final artifact directory listing:"
+      ls -la lambda-ecr-mappings.json
+
+      pwd
+  tags:
+    - deploy-small
+  artifacts:
+    paths:
+      - lambda-ecr-mappings.json
+    expire_in: 365 day

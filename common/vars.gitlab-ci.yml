@@ -1,0 +1,53 @@
+---
+variables:
+
+# ---------------------------------- DOCKER ---------------------------------- #
+
+    ARTIFACTORY_DOMAIN: artifactory.gamesys.co.uk
+    ARTIFACTORY_BUILD_BUCKET: gamesys-native-docker-build
+    ARTIFACTORY_RC_BUCKET: gamesys-native-docker-rc
+    ARTIFACTORY_RELEASE_BUCKET: gamesys-native-docker-release
+    ARTIFACTORY_IGAMING_BUILD_BUCKET: 'igaming-docker-build'
+    BUILD_ARTIFACTORY: ${ARTIFACTORY_BUILD_BUCKET}.${ARTIFACTORY_DOMAIN}
+    BUILD_ARTIFACTORY_IGAMING: ${ARTIFACTORY_IGAMING_BUILD_BUCKET}.${ARTIFACTORY_DOMAIN}
+    DOCKERHUB_PROXY: dockerhub-proxy.artifactory.gamesys.co.uk
+    DIND_20_NODE_20: ${BUILD_ARTIFACTORY}/docker-20-node-20
+    DOCKER_DIND_24: dockerhub-proxy.artifactory.gamesys.co.uk/docker:24.0.5-dind
+
+# ---------------------------------- GITHUB ---------------------------------- #
+
+    NATIVE_GH_USER: sys_mdbuildserver
+
+  # ---------------------------------- NEXUSIQ --------------------------------- #
+
+    NEXUS_IQ_SYSTEM_USER: sys_nexusiq_excite_native
+    NEXUS_IQ_URL: https://nexusiq.gamesysgames.com
+    NEXUS_IQ_CLI_JAR_URL: https://download.sonatype.com/clm/scanner/nexus-iq-cli-1.150.0-01.jar
+    NEXUS_IQ_CLI_JAR_LOCAL: /tmp/nexus-iq-cli-1.150.0-01.jar
+
+  # ----------------------------------- SONAR ---------------------------------- #
+
+    SONAR_HOST_URL: https://sonarqube.gamesysgames.com
+
+
+# ---------------------------------- AWS ---------------------------------- #
+
+    AWS_REGION: eu-west-2
+    AWS_REGION_NA: us-east-1
+    AWS_REGION_EU: eu-west-2
+    ECR_REGISTRY_URI_NA: 891377352642.dkr.ecr.us-east-1.amazonaws.com/multitenant-na03-lobby-personalisation-ecr
+    ECR_REGISTRY_URI_EU: 658499212567.dkr.ecr.eu-west-2.amazonaws.com/eu00-lobby-personalisation-ecr
+
+# ---------------------------------- GITLAB ---------------------------------- #
+
+    GITLAB_TOP_LEVEL_GROUP_ID: 2296
+    GITLAB_LAMBDA_PROJECT_ID: 5415
+
+# ---------------------------------- HCV ---------------------------------- #
+
+    HCV_URL_EU: https://vault.stg.root.pgt.gaia
+    HCV_URL_NA: https://vault.stg.root.pgt.gaia
+
+# --------------------------------- AI REVIEW -------------------------------- #
+
+    JIRA_USER_EMAIL: sys_jira_nightwatch

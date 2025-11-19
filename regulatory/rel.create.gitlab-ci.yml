@@ -1,0 +1,32 @@
+---
+# -------------------------------- CREATE_REL -------------------------------- #
+
+create-rel:
+    stage: regulatory
+    image: ${RUST_INTERNAL_CURRENT}
+    variables:
+        GIT_STRATEGY: clone
+    script:
+        - if [ -f deployable_data.env ]; then source deployable_data.env; fi
+        - echo -e "DEPLOYABLE_NAME is $DEPLOYABLE_NAME\nVERSION IS is $NEW_VERSION\nJURISDICTIONS are $JURISDICTIONS"
+        - >
+          response=$(curl --location --request PATCH 'http://nja.psnative.pgt.gaia/ticket' \
+            --header 'Accept: text/plain' \
+            --header "${NJA_CREDS}" \
+            --header 'Content-Type: application/json' \
+            --data "{
+              \"deployable_name\": \"${DEPLOYABLE_NAME}\",
+              \"deployable_version\": \"${NEW_VERSION}\",
+              \"regions\": [
+                  \"${JURISDICTIONS}\"
+                ]
+            }"
+          )
+        - echo $response
+    needs:
+        - job: create-version
+          artifacts: true
+    tags:
+        - deploy-small
+    rules:
+        - if: $CI_PIPELINE_SOURCE == "web"

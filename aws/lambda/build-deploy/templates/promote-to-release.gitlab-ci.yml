@@ -1,0 +1,18 @@
+---
+# Template for promoting artifacts from RC to RELEASE bucket
+include:
+    - project: excite/native/templates/pipelines
+      ref: main
+      file: aws/lambda/build-deploy/templates/promote-artifacts.gitlab-ci.yml
+
+.promote-to-release-template:
+    extends: .promote-artifacts-template
+    stage: promote-to-release
+    variables:
+        SOURCE_BUCKET: ${ARTIFACTORY_RC_BUCKET}
+        TARGET_BUCKET: ${ARTIFACTORY_RELEASE_BUCKET}
+        PROMOTION_TYPE: to-release
+    needs:
+        - job: generate-on-demand-mappings
+          artifacts: true
+  # Stage, environment, needs, and rules must be defined by the extending job

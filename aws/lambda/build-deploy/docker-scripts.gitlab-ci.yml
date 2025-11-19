@@ -1,0 +1,26 @@
+---
+# ---------------------------------------------------------------------------- #
+#                        DOCKER BUILD SCRIPTS INCLUDE                          #
+# ---------------------------------------------------------------------------- #
+
+# Includes JavaScript scripts for Docker image building with semantic versioning
+
+# Removed the script-paths map as it was being parsed as a job
+
+.docker-scripts:
+    before_script:
+        - |
+          # Validate the script path provided by the $script_name variable
+          SCRIPT_FILE_PATH="$(eval echo \$${script_name})" # Evaluate the variable content
+          if [[ -z "${SCRIPT_FILE_PATH}" ]]; then
+              echo "ERROR: script_name variable is not set or empty."
+              exit 1
+          fi
+          # Construct the full path - Assuming the paths are relative to the project root
+          FULL_SCRIPT_PATH="${CI_PROJECT_DIR}/${SCRIPT_FILE_PATH}"
+          echo "Checking for script at: ${FULL_SCRIPT_PATH}"
+          if [[ ! -f "${FULL_SCRIPT_PATH}" ]]; then
+            echo "ERROR: Script not found at ${FULL_SCRIPT_PATH}!"
+            exit 1
+          fi
+          echo "Script found."

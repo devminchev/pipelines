@@ -1,0 +1,34 @@
+---
+# ---------------------------------------------------------------------------- #
+#                                 PUBLISH STAGE                                #
+# ---------------------------------------------------------------------------- #
+
+include:
+    - project: excite/native/templates/pipelines
+      ref: main
+      file: rust/refs.gitlab-ci.yml
+
+# ---------------------------------------------------------------------------- #
+#                                     JOBS                                     #
+# ---------------------------------------------------------------------------- #
+
+# ------------------------- PUSH TO BUILD ARTIFACTORY ------------------------ #
+
+build-and-push:
+    stage: publish
+    image: ${RUST_INTERNAL_CURRENT}
+    variables:
+        GIT_STRATEGY: clone
+        GIT_DEPTH: 0
+    before_script:
+        - !reference [.atg_rust_setup, before_script]
+    script:
+        - ARTIFACT_VERSION=$(cat version.txt)
+        - sed -i "s/^version = \".*\"$/version = \"$ARTIFACT_VERSION\"/" Cargo.toml
+        - cargo build --release
+        - cargo publish --registry=artifactory_publish --allow-dirty
+    needs: [tag]
+    tags:
+        - deploy-medium
+    rules:
+        - if: $CI_COMMIT_BRANCH == "main" && $NEXUS_IQ_SCHEDULED_SCAN != "true"

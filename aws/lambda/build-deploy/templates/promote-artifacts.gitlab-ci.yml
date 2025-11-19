@@ -1,0 +1,153 @@
+---
+# Template for promoting Docker artifacts through Artifactory buckets
+.promote-artifacts-template:
+    image: ${DOCKERHUB_PROXY}/alpine:latest
+    variables:
+        # These will be overridden by specific job implementations
+        SOURCE_BUCKET: '' # Must be provided by extending job
+        TARGET_BUCKET: '' # Must be provided by extending job
+        PROMOTION_TYPE: '' # e.g., "to-rc" or "to-release"
+    before_script:
+        # Install curl and jq for HTTP requests and JSON processing
+        - apk add --no-cache curl jq
+    script:
+        - |
+          echo "=========================================="
+          echo "🚀 Starting artifact promotion ${PROMOTION_TYPE}"
+          echo "Source: ${SOURCE_BUCKET}"
+          echo "Target: ${TARGET_BUCKET}"
+          echo "=========================================="
+
+          set -euo pipefail
+
+          # Validate required variables
+          if [ -z "${SOURCE_BUCKET}" ]; then echo "❌ Error: SOURCE_BUCKET is not set." >&2; exit 1; fi
+          if [ -z "${TARGET_BUCKET}" ]; then echo "❌ Error: TARGET_BUCKET is not set." >&2; exit 1; fi
+          if [ -z "${ARTIFACTORY_PASS}" ]; then echo "❌ Error: ARTIFACTORY_PASS not set." >&2; exit 1; fi
+
+          # Check for versions.json artifact
+          if [ ! -f versions.json ]; then
+            echo "❌ Error: versions.json artifact not found!" >&2
+            exit 1
+          fi
+
+          echo "📦 Found versions.json:"
+          cat versions.json | jq .
+
+          # Initialize counters and logs
+          SUCCESSFUL=0
+          FAILED=0
+          PROMOTION_LOG="promotion-log-${PROMOTION_TYPE}.json"
+          echo "{\"promotions\": [], \"summary\": {}}" > "${PROMOTION_LOG}"
+
+          # Iterate through each package in versions.json
+          echo "🔄 Processing packages..."
+          jq -r 'keys[]' versions.json | while IFS= read -r PACKAGE_NAME; do
+            # Extract version for the current package
+            VERSION=$(jq -r --arg name "$PACKAGE_NAME" '.[$name].version' versions.json)
+
+            # Validate extracted values
+            if [ -z "$PACKAGE_NAME" ] || [ "$PACKAGE_NAME" == "null" ]; then
+              echo "⚠️  Warning: Skipping entry with invalid package name." >&2
+              continue
+            fi
+            if [ -z "$VERSION" ] || [ "$VERSION" == "null" ]; then
+              echo "⚠️  Warning: Skipping package '$PACKAGE_NAME' due to missing version." >&2
+              continue
+            fi
+
+            echo "📦 Processing: ${PACKAGE_NAME} v${VERSION}"
+
+            # Construct promotion payload
+            PROMOTION_DATA=$(jq -n \
+              --arg targetRepo "${TARGET_BUCKET}" \
+              --arg dockerRepo "personalised-lobby/${PACKAGE_NAME}" \
+              --arg tag "${VERSION}" \
+              '{
+                "targetRepo": $targetRepo,
+                "dockerRepository": $dockerRepo,
+                "tag": $tag,
+                "copy": "true",
+                "overwrite": true
+              }')
+
+            echo "📤 Promoting: personalised-lobby/${PACKAGE_NAME}:${VERSION}"
+            echo "   From: ${SOURCE_BUCKET} → To: ${TARGET_BUCKET}"
+            echo "   Mode: Idempotent (overwrite=true)"
+
+            # Perform promotion
+            PROMOTION_URL="https://artifactory.gamesys.co.uk/artifactory/api/docker/${SOURCE_BUCKET}/v2/promote"
+            HTTP_STATUS=$(curl -u sys_native-cicd-ro:${ARTIFACTORY_PASS} \
+              --header "Content-Type: application/json" \
+              --request POST \
+              --data "${PROMOTION_DATA}" \
+              --write-out "%{http_code}" \
+              --silent \
+              --output promotion_response.tmp \
+              "${PROMOTION_URL}")
+
+            # Log the result
+            PROMOTION_RESULT=$(jq -n \
+              --arg package "${PACKAGE_NAME}" \
+              --arg version "${VERSION}" \
+              --arg status "${HTTP_STATUS}" \
+              --arg timestamp "$(date -Iseconds)" \
+              '{
+                "package": $package,
+                "version": $version,
+                "httpStatus": $status,
+                "timestamp": $timestamp,
+                "success": ($status == "200")
+              }')
+
+            # Update promotion log
+            jq --argjson result "${PROMOTION_RESULT}" '.promotions += [$result]' "${PROMOTION_LOG}" > temp_log.json
+            mv temp_log.json "${PROMOTION_LOG}"
+
+            # Handle result
+            if [ "$HTTP_STATUS" == "200" ]; then
+              echo "✅ Successfully promoted ${PACKAGE_NAME}:${VERSION}"
+              SUCCESSFUL=$((SUCCESSFUL + 1))
+            else
+              echo "❌ Failed to promote ${PACKAGE_NAME}:${VERSION} (HTTP ${HTTP_STATUS})"
+              echo "Response: $(cat promotion_response.tmp)"
+              FAILED=$((FAILED + 1))
+              # Continue processing other packages (as requested)
+            fi
+
+            echo "---"
+          done
+
+          # Final summary
+          TOTAL=$(jq 'keys | length' versions.json)
+          echo "=========================================="
+          echo "📊 PROMOTION SUMMARY"
+          echo "Total packages: ${TOTAL}"
+          echo "Successful: $(jq '[.promotions[] | select(.success == true)] | length' ${PROMOTION_LOG})"
+          echo "Failed: $(jq '[.promotions[] | select(.success == false)] | length' ${PROMOTION_LOG})"
+          echo "=========================================="
+
+          # Update summary in log
+          jq --argjson total "${TOTAL}" \
+             --arg timestamp "$(date -Iseconds)" \
+             '.summary = {
+               "total": $total,
+               "successful": ([.promotions[] | select(.success == true)] | length),
+               "failed": ([.promotions[] | select(.success == false)] | length),
+               "completedAt": $timestamp
+             }' "${PROMOTION_LOG}" > temp_summary.json
+          mv temp_summary.json "${PROMOTION_LOG}"
+
+          echo "📄 Final promotion log:"
+          cat "${PROMOTION_LOG}" | jq .
+
+          # Continue approach: don't fail pipeline even if some promotions failed
+          echo "🎯 Promotion process completed (continue approach - partial failures allowed)"
+    artifacts:
+        paths:
+            - promotion-log-*.json
+            - versions.json
+        expire_in: 1 week
+        when: always
+    tags:
+        - deploy-small

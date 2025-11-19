@@ -1,0 +1,45 @@
+---
+# ---------------------------------------------------------------------------- #
+#                                 CHECKS STAGE                                 #
+# ---------------------------------------------------------------------------- #
+
+# ---------------------------------------------------------------------------- #
+#                                   INCLUDES                                   #
+# ---------------------------------------------------------------------------- #
+
+include:
+    - project: excite/native/templates/pipelines
+      ref: main
+      file: node/refs.gitlab-ci.yml
+
+yarn:build:
+    stage: build-and-test
+    image: ${NODE_20_INTERNAL_CURRENT}
+    variables:
+        GIT_STRATEGY: clone
+    before_script:
+        - !reference [.atg_npm_setup, before_script]
+    script:
+        - yarn
+        - yarn build
+    needs: [pre-commit]
+    tags:
+        - deploy-medium
+    rules:
+        - if: ($CI_PIPELINE_SOURCE == 'merge_request_event' || $CI_COMMIT_BRANCH == "main") && $CI_PIPELINE_SOURCE != "parent_pipeline"
+
+yarn:lint:
+    stage: build-and-test
+    image: ${NODE_20_INTERNAL_CURRENT}
+    variables:
+        GIT_STRATEGY: clone
+    before_script:
+        - !reference [.atg_npm_setup, before_script]
+    script:
+        - yarn
+        - yarn lint
+    needs: [yarn:build]
+    tags:
+        - deploy-medium
+    rules:
+        - if: ($CI_PIPELINE_SOURCE == 'merge_request_event' || $CI_COMMIT_BRANCH == "main") && $CI_PIPELINE_SOURCE != "parent_pipeline"

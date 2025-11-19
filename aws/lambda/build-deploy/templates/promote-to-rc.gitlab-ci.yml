@@ -1,0 +1,18 @@
+---
+# Template for promoting artifacts from BUILD to RC bucket
+include:
+    - project: excite/native/templates/pipelines
+      ref: main
+      file: aws/lambda/build-deploy/templates/promote-artifacts.gitlab-ci.yml
+
+.promote-to-rc-template:
+    extends: .promote-artifacts-template
+    stage: promote-to-rc
+    variables:
+        SOURCE_BUCKET: ${ARTIFACTORY_BUILD_BUCKET}
+        TARGET_BUCKET: ${ARTIFACTORY_RC_BUCKET}
+        PROMOTION_TYPE: to-rc
+    needs:
+        - job: semantic-versioning
+          artifacts: true
+  # Stage, environment, needs, and rules must be defined by the extending job

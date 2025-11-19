@@ -1,0 +1,36 @@
+---
+# ---------------------------------------------------------------------------- #
+#                              PROMOTE TO RC STAGE                             #
+# ---------------------------------------------------------------------------- #
+
+include:
+    - project: excite/native/templates/pipelines
+      ref: main
+      file: rust-paas/refs.gitlab-ci.yml
+
+# ---------------------------------------------------------------------------- #
+#                                     JOBS                                     #
+# ---------------------------------------------------------------------------- #
+
+# -------------------------- PUSH TO RC ARTIFACTORY -------------------------- #
+
+push-to-rc-artifactory:
+    image: ${DOCKERHUB_PROXY}/curlimages/curl:8.1.2
+    stage: publish
+    script:
+        - |
+          curl -u sys_native-cicd-ro:${ARTIFACTORY_PASS} \
+            --header "Content-Type: application/json" \
+            --request POST \
+            --data "{ \"targetRepo\" : \"${ARTIFACTORY_RC_BUCKET}\", \"dockerRepository\" : \"${REPOSITORY}\", \"tag\" : \"${CI_COMMIT_TAG}\", \"copy\": \"true\" }" \
+            "https://artifactory.gamesys.co.uk/artifactory/api/docker/${ARTIFACTORY_BUILD_BUCKET}/v2/promote"
+    # needs: [contract-tests]
+    tags:
+        - deploy-small
+    retry:
+        max: 2
+        when:
+        - runner_system_failure
+        - stuck_or_timeout_failure
+    rules:
+        - if: $CI_COMMIT_REF_NAME =~ /^(.*@)?v?(\d+(?:\.\d+)*)$/ && $CI_PIPELINE_SOURCE != "parent_pipeline"

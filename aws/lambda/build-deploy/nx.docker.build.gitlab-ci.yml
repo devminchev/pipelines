@@ -1,0 +1,60 @@
+---
+# ---------------------------------------------------------------------------- #
+#                            DOCKER IMAGE BUILDS                               #
+# ---------------------------------------------------------------------------- #
+
+# ---------------------------------------------------------------------------- #
+#                                   INCLUDES                                   #
+# ---------------------------------------------------------------------------- #
+
+include:
+    - project: excite/native/templates/pipelines
+      ref: main
+      file: common/vars.gitlab-ci.yml
+
+
+# ---------------------------------------------------------------------------- #
+#                                     JOBS                                     #
+# ---------------------------------------------------------------------------- #
+
+docker-build:
+    stage: docker
+    image:
+        # Use standard Docker client image (Alpine based)
+        name: ${DIND_20_NODE_20}
+    variables:
+        DOCKER_DRIVER: overlay2 # Or overlay, depending on runner config
+        DOCKER_HOST: tcp://127.0.0.1:2375 # Point to DinD service
+        DOCKER_TLS_CERTDIR: '' # Disable TLS for DinD
+        # NOTE: Ensure $DOCKER_AUTH_CONFIG is configured in GitLab CI/CD variables
+        # This should contain the contents of your ~/.docker/config.json for registry auth
+        script_name: scripts/build-docker-images.js # Path to the node script
+    script: |
+        # Setup Docker authentication
+        mkdir -p ~/.docker/
+        echo "${DOCKER_AUTH_CONFIG}" > ~/.docker/config.json
+        echo "Docker config created."
+
+        echo "Installing dependencies..."
+        yarn install
+        echo "Dependencies installed."
+
+        # Run the Docker build script (inherited from script_name variable)
+        echo "Running Docker build script: ${script_name}"
+        node ${CI_PROJECT_DIR}/${script_name}
+        echo "Build script finished."
+    services:
+        # Use standard Docker-in-Docker service
+        - name: docker:20.10.21-dind
+          command: [--tls=false] # Disable TLS as per DOCKER_TLS_CERTDIR=''
+          # No alias needed as we use DOCKER_HOST=tcp://127.0.0.1:2375
+    needs:
+        - job: semantic-versioning
+          artifacts: true
+    rules:
+        - if: $CI_PIPELINE_SOURCE == "web"
+          when: never
+        - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+          when: on_success
+    tags:
+        - deploy-medium

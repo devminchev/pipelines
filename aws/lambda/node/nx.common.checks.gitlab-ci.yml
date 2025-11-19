@@ -1,0 +1,125 @@
+---
+# ---------------------------------------------------------------------------- #
+#                                 CHECKS STAGE                                 #
+# ---------------------------------------------------------------------------- #
+
+# ---------------------------------------------------------------------------- #
+#                                   INCLUDES                                   #
+# ---------------------------------------------------------------------------- #
+
+include:
+    - project: excite/native/templates/pipelines
+      ref: main
+      file: node/refs.gitlab-ci.yml
+
+    - project: excite/native/templates/pipelines
+      ref: main
+      file: node/vars.gitlab-ci.yml
+
+# ---------------------------------------------------------------------------- #
+#                                     JOBS                                     #
+# ---------------------------------------------------------------------------- #
+
+nx-test:
+    stage: build-and-test
+    image: ${NODE_20_INTERNAL_CURRENT}
+    variables:
+        GIT_STRATEGY: clone
+        GIT_DEPTH: 0
+    before_script:
+        - !reference [.atg_npm_setup, before_script]
+        - git fetch origin main:main --no-tags --prune
+    script:
+        - yarn install
+        - |
+          if [ "$CI_COMMIT_BRANCH" == "main" ]; then
+            echo "Running on main branch, setting NX_BASE to $CI_COMMIT_BEFORE_SHA"
+            export NX_BASE="$CI_COMMIT_BEFORE_SHA"
+          else
+            echo "Running on MR or other branch, using default Nx base (main)"
+          fi
+        - yarn test:affected
+    needs: [pre-commit]
+    tags:
+        - deploy-medium
+    rules:
+        - if: $CI_PIPELINE_SOURCE == "web"
+          when: never
+        - if: ($CI_PIPELINE_SOURCE == 'merge_request_event' || $CI_COMMIT_BRANCH == "main") && $CI_PIPELINE_SOURCE != "parent_pipeline"
+
+nx-lint:
+    stage: build-and-test
+    image: ${NODE_20_INTERNAL_CURRENT}
+    variables:
+        GIT_STRATEGY: clone
+        GIT_DEPTH: 0
+    before_script:
+        - !reference [.atg_npm_setup, before_script]
+        - git fetch origin main:main --no-tags --prune
+    script:
+        - yarn install
+        - |
+          if [ "$CI_COMMIT_BRANCH" == "main" ]; then
+            echo "Running on main branch, setting NX_BASE to $CI_COMMIT_BEFORE_SHA"
+            export NX_BASE="$CI_COMMIT_BEFORE_SHA"
+          else
+            echo "Running on MR or other branch, using default Nx base (main)"
+          fi
+        - yarn lint:affected --verbose
+    needs: [pre-commit]
+    tags:
+        - deploy-medium
+    rules:
+        - if: $CI_PIPELINE_SOURCE == "web"
+          when: never
+        - if: ($CI_PIPELINE_SOURCE == 'merge_request_event' || $CI_COMMIT_BRANCH == "main") && $CI_PIPELINE_SOURCE != "parent_pipeline"
+
+nx-build:
+    stage: build-and-test
+    image: ${NODE_20_INTERNAL_CURRENT}
+    variables:
+        GIT_STRATEGY: clone
+        GIT_DEPTH: 0
+    before_script:
+        - !reference [.atg_npm_setup, before_script]
+        - git fetch origin main:main --no-tags --prune
+    script:
+        - yarn install
+        - yarn build:affected
+    needs: [pre-commit]
+    tags:
+        - deploy-medium
+    rules:
+        - if: $CI_PIPELINE_SOURCE == "web"
+          when: never
+        - if: $CI_PIPELINE_SOURCE == 'merge_request_event' && $CI_PIPELINE_SOURCE != "parent_pipeline"
+
+# nx-sam-invoke-eu:
+#     stage: build-and-test
+#     image: ${NODE_20_INTERNAL_CURRENT}
+#     variables:
+#         GIT_STRATEGY: clone
+#     environment:
+#         name: stg_eu00
+#     before_script:
+#         - |
+#           echo "Decoding ENV_JSON for eu environment..."
+#           if [ -z "$ENV_JSON" ]; then
+#             echo "Error: ENV_JSON variable is not set or empty." >&2
+#             exit 1
+#           fi
+#           echo "$ENV_JSON" | base64 -d > env.eu.json
+#           echo "Created env.eu.json"
+#         - !reference [.atg_npm_setup, before_script]
+#     script:
+#         - yarn setup
+#         - sam build
+#         - yarn nx run-many -t sam-invoke-validate-eu --output-style=stream
+#         - find test-output -type f -exec cat {} + || echo "Failed to cat contents of test-output (directory might be empty or not exist)"
+#     needs: [nx-build]
+#     tags:
+#         - deploy-medium
+#     rules:
+#         - if: $CI_PIPELINE_SOURCE == "web"
+#           when: never
+#         - if: $CI_PIPELINE_SOURCE == 'merge_request_event' && $CI_PIPELINE_SOURCE != "parent_pipeline"

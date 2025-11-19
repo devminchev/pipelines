@@ -1,0 +1,49 @@
+---
+# ---------------------------------------------------------------------------- #
+#                                 PUBLISH STAGE                                #
+# ---------------------------------------------------------------------------- #
+
+include:
+    - project: excite/native/templates/pipelines
+      ref: main
+      file: rust/refs.gitlab-ci.yml
+
+# ---------------------------------------------------------------------------- #
+#                                     JOBS                                     #
+# ---------------------------------------------------------------------------- #
+
+# ------------------------- PUSH TO BUILD ARTIFACTORY ------------------------ #
+
+build-and-push:
+    stage: publish
+    image: ${DOCKER_DIND_24}
+    services:
+        - name: docker:24.0.5-dind
+    variables:
+        GIT_STRATEGY: clone
+        GIT_DEPTH: 0
+        DOCKER_DRIVER: overlay2
+        DOCKER_HOST: tcp://docker:2376
+        DOCKER_TLS_VERIFY: 1
+        DOCKER_CERT_PATH: $DOCKER_TLS_CERTDIR/client
+        DOCKER_TLS_CERTDIR: /certs
+    before_script:
+        - !reference [.atg_rust_setup, before_script]
+        - apk update && apk add curl
+        - until docker info; do sleep 1; done
+    script:
+        - mkdir ~/.docker/
+        - echo "${DOCKER_AUTH_CONFIG}" > ~/.docker/config.json
+        - ARTIFACT_VERSION=$(cat version.txt)
+        - echo ${ARTIFACT_VERSION}
+        - cp $CARGO_HOME/config.toml .
+        - cp $CARGO_HOME/credentials .
+        - docker -v
+        - docker build --build-arg RUST_VERSION=${RUST_VERSION} -t "${BUILD_ARTIFACTORY}/${REPOSITORY}:${ARTIFACT_VERSION}" .
+        - docker images
+        - docker push ${BUILD_ARTIFACTORY}/${REPOSITORY}:${ARTIFACT_VERSION}
+    needs: [tag]
+    tags:
+        - deploy-medium
+    rules:
+        - if: $CI_COMMIT_BRANCH == "main" && $NEXUS_IQ_SCHEDULED_SCAN != "true" && $CI_PIPELINE_SOURCE != "parent_pipeline"

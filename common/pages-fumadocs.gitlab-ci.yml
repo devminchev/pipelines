@@ -1,0 +1,77 @@
+---
+# ---------------------------------------------------------------------------- #
+#                              FUMADOCS PAGES TEMPLATE                        #
+# ---------------------------------------------------------------------------- #
+# Template for building and deploying Fumadocs documentation to GitLab Pages
+# 
+# Usage: Include this template in your project's .gitlab-ci.yml:
+#   - project: "excite/native/templates/pipelines"
+#     ref: main
+#     file: "common/pages-fumadocs.gitlab-ci.yml"
+#
+# Requirements:
+# - Project must have docs/ directory with Fumadocs setup
+# - docs/package.json must have "build" script
+# - docs/pnpm-lock.yaml must exist
+# ---------------------------------------------------------------------------- #
+
+# ---------------------------------------------------------------------------- #
+#                                   INCLUDES                                   #
+# ---------------------------------------------------------------------------- #
+
+include:
+    - project: excite/native/templates/pipelines
+      ref: main
+      file: node/refs.gitlab-ci.yml
+
+# ---------------------------------------------------------------------------- #
+#                               FUMADOCS VALIDATE                             #
+# ---------------------------------------------------------------------------- #
+
+fumadocs:validate:
+    stage: build-and-test
+    image: ${NODE_20_INTERNAL_CURRENT}
+    variables:
+        GIT_STRATEGY: clone
+    before_script:
+        - !reference [.atg_npm_setup, before_script]
+        - cd docs
+        - corepack enable
+        - corepack prepare pnpm@latest --activate
+        - pnpm install --frozen-lockfile
+    script:
+        - pnpm run build
+    needs: [pre-commit]
+    tags:
+        - deploy-medium
+    rules:
+        - if: ($CI_PIPELINE_SOURCE == 'merge_request_event' || $CI_COMMIT_BRANCH == "main") && $CI_PIPELINE_SOURCE != "parent_pipeline"
+
+# ---------------------------------------------------------------------------- #
+#                               FUMADOCS DEPLOY                               #
+# ---------------------------------------------------------------------------- #
+
+pages:
+    stage: build-and-test
+    image: ${NODE_20_INTERNAL_CURRENT}
+    variables:
+        GIT_STRATEGY: clone
+    before_script:
+        - !reference [.atg_npm_setup, before_script]
+        - cd docs
+        - corepack enable
+        - corepack prepare pnpm@latest --activate
+        - pnpm install --frozen-lockfile
+    script:
+        - pnpm run build
+        - mkdir -p ../public
+        - cp -r out/* ../public/
+        - ls -la ../public
+    artifacts:
+        paths:
+            - public
+        expire_in: 1 week
+    tags:
+        - deploy-medium
+    rules:
+        - if: $CI_COMMIT_BRANCH == "main" && $CI_PIPELINE_SOURCE != "parent_pipeline"

@@ -1,0 +1,116 @@
+---
+# ---------------------------------------------------------------------------- #
+#                                 CHECKS STAGE                                 #
+# ---------------------------------------------------------------------------- #
+
+# ---------------------------------------------------------------------------- #
+#                                   INCLUDES                                   #
+# ---------------------------------------------------------------------------- #
+
+include:
+    - project: excite/native/templates/pipelines
+      ref: main
+      file: rust/refs.gitlab-ci.yml
+
+# ---------------------------------------------------------------------------- #
+#                                     JOBS                                     #
+# ---------------------------------------------------------------------------- #
+
+# ----------------------------------- LINT ----------------------------------- #
+
+cargo:lint:
+    stage: build-and-test
+    image: ${RUST_INTERNAL_CURRENT}
+    variables:
+        GIT_STRATEGY: clone
+    before_script:
+        - !reference [.atg_rust_setup, before_script]
+    script:
+        - cargo +nightly fmt --all
+        - cargo clippy
+    needs: [pre-commit]
+    tags:
+        - deploy-medium
+    rules:
+        - if: ($CI_PIPELINE_SOURCE == 'merge_request_event' || $CI_COMMIT_BRANCH == "main") && $CI_PIPELINE_SOURCE != "parent_pipeline"
+
+# ----------------------------------- AUDIT ---------------------------------- #
+
+cargo:audit:
+    stage: build-and-test
+    image: ${RUST_INTERNAL_CURRENT}
+    variables:
+        GIT_STRATEGY: clone
+    before_script:
+        - !reference [.atg_rust_setup, before_script]
+    allow_failure: true # TODO: REMOVE when tracing-opentelemetry gets support for opentelemetry 0.19.0
+    script:
+        - cargo audit
+    needs: [cargo:test]
+    tags:
+        - deploy-medium
+    rules:
+        - if: ($CI_PIPELINE_SOURCE == 'merge_request_event' || $CI_COMMIT_BRANCH == "main" || $CI_PIPELINE_SOURCE == "web") && $CI_PIPELINE_SOURCE != "parent_pipeline"
+# --------------------------------- SONARQUBE -------------------------------- #
+
+sonarqube-check:
+    stage: build-and-test
+    image:
+        name: ${BUILD_ARTIFACTORY}/native-sonar-rust:latest
+        entrypoint: ['']
+    variables:
+        SONAR_USER_HOME: ${CI_PROJECT_DIR}/.sonar # Defines the location of the analysis task cache
+        GIT_STRATEGY: clone
+        GIT_DEPTH: '0' # Tells git to fetch all the branches of the project, required by the analysis task
+    cache:
+        key: ${CI_JOB_NAME}
+        paths:
+            - .sonar/cache
+    before_script:
+        - !reference [.atg_rust_setup, before_script]
+    script:
+        - cargo clippy --version
+        - cargo clippy --message-format=json &> clippy_output.json
+        - echo $?
+        - sonar-scanner
+    allow_failure: true
+    needs: [cargo:audit]
+    tags:
+        - deploy-small
+    rules:
+        - if: ($CI_PIPELINE_SOURCE == "web" || $CI_PIPELINE_SOURCE == 'merge_request_event' || $CI_COMMIT_BRANCH == "main") && $NEXUS_IQ_SCHEDULED_SCAN
+              != "true" && $CI_PIPELINE_SOURCE != "parent_pipeline"
+
+# ---------------------------------- NEXUSIQ --------------------------------- #
+
+nexusiq:scan:
+    stage: build-and-test
+    image: ${RUST_INTERNAL_CURRENT}
+    variables:
+        GIT_STRATEGY: clone
+    script:
+        - nexus-iq-cli -r ./scan-output.json -i "${NEXUS_IQ_PROJECT_KEY}" --ignore-system-errors -s "${NEXUS_IQ_URL}" -a "${NEXUS_IQ_SYSTEM_USER}":"$(echo
+          ${NEXUSIQ_PASSWORD} | base64 -d)" ./
+        - |
+          export CRITICAL_POLICY_VIOLATION_COUNT="$(cat scan-output.json | grep criticalPolicyViolationCount |  grep -o '[0-9]')"
+
+          export CRITICAL_COMPONENT_COUNT="$(cat scan-output.json | grep criticalComponentCount |  grep -o '[0-9]')"
+
+          function doesItViolateNexusPolicy {
+              if (( $CRITICAL_POLICY_VIOLATION_COUNT > 1 | $CRITICAL_COMPONENT_COUNT > 1 )); then
+                  echo "NexusIQ policy has failed due to ${CRITICAL_POLICY_VIOLATION_COUNT} critical policy violations and ${CRITICAL_COMPONENT_COUNT} critical components!"
+                  exit 1
+              else
+                  exit 0
+              fi
+          }
+
+          doesItViolateNexusPolicy
+
+    allow_failure: true
+    needs: [cargo:audit]
+    tags:
+        - deploy-small
+    rules:
+        - if: ($CI_PIPELINE_SOURCE == 'merge_request_event' || $NEXUS_IQ_SCHEDULED_SCAN == 'true' || $CI_COMMIT_BRANCH == "main") && $CI_PIPELINE_SOURCE
+              != "parent_pipeline"

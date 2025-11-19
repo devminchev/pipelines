@@ -1,0 +1,36 @@
+---
+# ---------------------------------------------------------------------------- #
+#                                 CHECKS STAGE                                 #
+# ---------------------------------------------------------------------------- #
+
+include:
+    - project: excite/native/templates/pipelines
+      ref: main
+      file: rust-paas/refs.gitlab-ci.yml
+
+# ---------------------------------------------------------------------------- #
+#                                     JOBS                                     #
+# ---------------------------------------------------------------------------- #
+
+# ----------------------------------- TESTS ---------------------------------- #
+
+cargo:test:
+    stage: build-and-test
+    image: ${RUST_INTERNAL_CURRENT}
+    variables:
+        GIT_STRATEGY: clone
+    before_script:
+        - !reference [.atg_rust_setup, before_script]
+    script:
+        - cargo test --workspace
+    needs: [cargo:lint]
+    tags:
+        - deploy-medium
+    retry:
+        max: 2
+        when:
+        - runner_system_failure
+        - stuck_or_timeout_failure
+    rules:
+        - if: ($CI_PIPELINE_SOURCE == 'merge_request_event' || $CI_COMMIT_BRANCH == "main") && $NEXUS_IQ_SCHEDULED_SCAN != "true" && $CI_PIPELINE_SOURCE
+              != "parent_pipeline"

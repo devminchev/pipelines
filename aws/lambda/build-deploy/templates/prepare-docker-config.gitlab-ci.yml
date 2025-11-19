@@ -1,0 +1,84 @@
+---
+# pipelines/aws/lambda/build-deploy/templates/prepare-docker-config.gitlab-ci.yml
+# Template for preparing Docker config with ECR and internal registry credentials
+
+# This template job defines the core logic for creating a merged Docker config file.
+# It expects the following variables to be defined by the extending job:
+# - AWS_REGION: The AWS region for ECR login.
+# - ECR_REGISTRY_URI: The full URI of the ECR registry.
+# - DOCKER_AUTH_CONFIG: GitLab CI variable containing internal registry auth.
+# - CI_ENVIRONMENT_NAME: Provided by GitLab.
+
+.prepare-docker-config-template:
+    image:
+        name: ${NODE_20_INTERNAL_CURRENT}
+    variables:
+    # Expected overrides
+        AWS_REGION: '' # Must be provided by extending job
+        ECR_REGISTRY_URI: '' # Must be provided by extending job
+    script:
+        - |
+          set -euo pipefail # Exit immediately if a command exits with a non-zero status.
+          echo "Preparing Docker configuration for ECR and internal registry"
+          echo "Region: ${AWS_REGION}, Environment: ${CI_ENVIRONMENT_NAME}"
+
+          if [ -z "${AWS_REGION}" ]; then echo "Error: AWS_REGION is not set." >&2; exit 1; fi
+          if [ -z "${ECR_REGISTRY_URI}" ]; then echo "Error: ECR_REGISTRY_URI is not set." >&2; exit 1; fi
+
+          # Create basic directory structure
+          mkdir -p ~/.docker
+
+          # First, create a Docker config with internal registry credentials
+          if [ -z "${DOCKER_AUTH_CONFIG}" ]; then
+            echo "Error: DOCKER_AUTH_CONFIG variable is not set or empty." >&2
+            exit 1
+          fi
+          echo "${DOCKER_AUTH_CONFIG}" > ~/.docker/config.json
+          echo "Internal Docker config created from DOCKER_AUTH_CONFIG."
+
+          # Get the current Docker config as JSON
+          INTERNAL_DOCKER_CONFIG=$(cat ~/.docker/config.json)
+          # echo "DEBUG: Internal Docker config content:"; echo "${INTERNAL_DOCKER_CONFIG}" # Optional debug
+
+          # Get ECR credentials using AWS CLI
+          echo "Attempting to get ECR password for region ${AWS_REGION}..."
+          ECR_AUTH=$(aws ecr get-login-password --region "${AWS_REGION}")
+          if [ -z "${ECR_AUTH}" ]; then
+            echo "Error: Failed to get ECR password from AWS CLI. Check credentials and permissions for region ${AWS_REGION}." >&2
+            exit 1
+          fi
+          # echo "DEBUG: ECR Password received successfully (content length: ${#ECR_AUTH})." # Optional debug
+
+          # Construct ECR auth JSON safely using jq
+          # Base64 encode the AWS credentials (ensure no wrapping)
+          ECR_AUTH_B64=$(echo -n "AWS:${ECR_AUTH}" | base64 -w 0)
+          if [ -z "${ECR_AUTH_B64}" ]; then
+             echo "Error: Failed to base64 encode ECR credentials." >&2
+             exit 1
+          fi
+          ECR_AUTH_JSON=$(jq -n --arg uri "${ECR_REGISTRY_URI}" --arg auth "${ECR_AUTH_B64}" \
+            '{auths: {($uri): {auth: $auth}}}')
+
+          # Merge the two configs using jq
+          echo "Merging Docker configs..."
+          MERGED_CONFIG=$(echo "${INTERNAL_DOCKER_CONFIG}" | jq --argjson ecr "${ECR_AUTH_JSON}" '.auths += $ecr.auths')
+
+          # Check if merge was successful (basic check)
+          if [ -z "${MERGED_CONFIG}" ]; then
+            echo "Error: Failed to merge Docker configurations using jq." >&2
+            exit 1
+          fi
+
+          # Output the merged config to an artifact
+          echo "${MERGED_CONFIG}" > docker-config.json
+
+          # Show the config keys (redacts sensitive parts)
+          echo "Merged Docker config created (docker-config.json) with registry endpoints:"
+          cat docker-config.json | jq '.auths | keys'
+    tags:
+        - deploy-small
+    artifacts:
+        paths:
+            - docker-config.json
+        expire_in: 1 hour
+  # Stage, environment, needs, and rules must be defined by the extending job

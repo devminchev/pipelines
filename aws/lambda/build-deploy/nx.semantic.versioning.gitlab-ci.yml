@@ -1,0 +1,102 @@
+---
+# ---------------------------------------------------------------------------- #
+#                            SEMANTIC VERSIONING                               #
+# ---------------------------------------------------------------------------- #
+
+# ---------------------------------------------------------------------------- #
+#                                   INCLUDES                                   #
+# ---------------------------------------------------------------------------- #
+
+include:
+    - project: excite/native/templates/pipelines
+      ref: main
+      file: node/refs.gitlab-ci.yml
+
+    - project: excite/native/templates/pipelines
+      ref: main
+      file: node/vars.gitlab-ci.yml
+
+    - project: excite/native/templates/pipelines
+      ref: main
+      file: aws/lambda/build-deploy/docker-scripts.gitlab-ci.yml
+
+# ---------------------------------------------------------------------------- #
+#                                     JOBS                                     #
+# ---------------------------------------------------------------------------- #
+
+semantic-versioning:
+    stage: version
+    image: ${NODE_20_INTERNAL_CURRENT}
+    variables:
+        GIT_STRATEGY: clone
+        GIT_DEPTH: 0
+        HUSKY: 0
+        script_name: scripts/generate-versions.js
+    extends: .docker-scripts
+    before_script:
+        - !reference [.atg_npm_setup, before_script]
+        - apt-get update && apt-get install -y git
+        - git config --global user.name "GitLab CI/CD"
+        - git config --global user.email "gitlab-ci@ballys.tech"
+        - git remote set-url origin https://gitlab-ci-token:${DEPLOY_KEY}@gitlab.ballys.tech/excite/native/applications/${REPOSITORY}.git
+        - git config --global http.version HTTP/1.1
+        # Ensure we have the correct branch setup
+        - git checkout ${CI_COMMIT_BRANCH}
+        - git branch -a
+    script:
+        - yarn install
+
+        # Print affected build targets
+        - yarn nx show projects --affected
+
+        # Determine projects affected by versioning and save to file
+        - echo "Determining affected projects for versioning..."
+        - npx nx show projects --affected --base=$CI_COMMIT_BEFORE_SHA --with-target version > affected_projects.txt || echo "No projects affected by versioning."
+        - echo "Affected projects list (from affected_projects.txt):"
+        - cat affected_projects.txt
+
+        # Use the @jscutlery/semver plugin for versioning with sequential execution
+        - echo "Running semantic versioning for affected projects sequentially..."
+        - npx nx affected --target=version --base=$CI_COMMIT_BEFORE_SHA --parallel=1 --allowEmptyRelease
+
+        # Sync all project.json files with their package.json versions in a single commit
+        - echo "Syncing project.json files with package.json versions..."
+        - node ${CI_PROJECT_DIR}/scripts/sync-project-versions.js
+
+        # Generate versions.json using the extracted script (now reads affected_projects.txt)
+        - echo "Running version generation script..."
+        - node ${CI_PROJECT_DIR}/${script_name}
+
+        # Ensure versions.json always exists - create empty one if none generated
+        - |
+          if [ ! -f "versions.json" ]; then
+            echo "No versions.json generated, creating empty versions file..."
+            echo '{"lambdas": []}' > versions.json
+          fi
+          echo "Final versions.json content:"
+          cat versions.json
+
+        # Tag last-release for future runs
+        - |
+          if [ "$CI_COMMIT_BRANCH" = "main" ]; then
+            echo "Tagging last-release for future runs..."
+            git tag -f last-release
+            git push origin last-release --force -o ci.skip || echo "Failed to push last-release tag"
+          fi
+    artifacts:
+        paths:
+            - versions.json
+            - affected_projects.txt
+        expire_in: 365 day
+    rules:
+        # Rule order matters: Check for web source FIRST to prevent it from running
+        - if: $CI_PIPELINE_SOURCE == "web"
+          when: never
+        # Then, check for the main branch push condition
+        - if: $CI_COMMIT_BRANCH == "main" && $CI_PIPELINE_SOURCE != "parent_pipeline" && $CI_COMMIT_MESSAGE !~ /\[skip ci\]/
+          needs:
+              - nx-main-build
+              - nx-test
+              - nx-lint
+    tags:
+        - deploy-small

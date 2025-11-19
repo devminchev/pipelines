@@ -1,0 +1,51 @@
+---
+test_ssh_connection:
+    stage: build-and-test
+    variables:
+        SSH_KEY_FILE: id_rsa_gitlab_ci_temp # Define temporary key filename
+        # Default values which can be overridden by the including project
+        REPO_NAME: ${REPO_NAME:-"native-jira-automation-frontend"}
+        APP_REPO_PATH: /home/deployer/apps/${REPO_NAME}
+        APP_TEST_COMMAND: ${APP_TEST_COMMAND:-"ls -la"}
+    before_script:
+    # Check if ssh-client and base64 are installed, install if not
+        - |
+          if ! command -v ssh > /dev/null || ! command -v base64 > /dev/null; then
+            echo "ssh or base64 command not found, attempting installation..."
+            if command -v apt-get > /dev/null; then
+              apt-get update -y && apt-get install -y openssh-client coreutils
+            elif command -v apk > /dev/null; then
+              apk update && apk add --no-cache openssh-client coreutils
+            else
+              echo "Error: Neither apt-get nor apk found. Cannot install dependencies."
+              exit 1
+            fi
+          fi
+    # Check for required variables
+        - |
+          if [ -z "$NW_APPS1_SSH_USER" ]; then echo "Error: NW_APPS1_SSH_USER variable not set."; exit 1; fi
+          if [ -z "$NW_APPS1_SSH_HOST" ]; then echo "Error: NW_APPS1_SSH_HOST variable not set."; exit 1; fi
+          # Check if the variable is set (not empty)
+          if [ -z "$NW_APPS1_SSH_PRIVATE_KEY" ]; then echo "Error: NW_APPS1_SSH_PRIVATE_KEY variable not set or empty. Ensure it contains the literal key content."; exit 1; fi
+    # Write the literal key content from the variable directly to the file
+    # IMPORTANT: Ensure NW_APPS1_SSH_PRIVATE_KEY variable in GitLab contains the *exact*, multi-line content of the private key file.
+        - echo "Writing SSH private key to temporary file..."
+        - printf "%s\n" "$NW_APPS1_SSH_PRIVATE_KEY" > "$SSH_KEY_FILE"
+    # Set correct permissions for the private key file
+        - chmod 600 "$SSH_KEY_FILE"
+    # Optional: Add server host key to known_hosts for better security
+    # - mkdir -p ~/.ssh
+    # - chmod 700 ~/.ssh
+    # - echo "$SSH_SERVER_HOSTKEY" >> ~/.ssh/known_hosts # Requires SSH_SERVER_HOSTKEY variable
+    # - chmod 644 ~/.ssh/known_hosts
+    script:
+        - echo "Attempting SSH connection to $NW_APPS1_SSH_USER@$NW_APPS1_SSH_HOST..."
+    # Execute a simple command on the remote server using the key file
+    # -o StrictHostKeyChecking=no and UserKnownHostsFile=/dev/null are used for simplicity
+    # WARNING: Disables host key verification, less secure than using known_hosts
+        - ssh -i "$SSH_KEY_FILE" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null "$NW_APPS1_SSH_USER@$NW_APPS1_SSH_HOST" "$APP_TEST_COMMAND"
+        - echo "SSH connection test successful."
+  # Clean up the temporary private key file
+    after_script:
+        - echo "Cleaning up temporary key file..."
+        - rm -f "$SSH_KEY_FILE"
