@@ -10,7 +10,7 @@ include:
 
 variables:
     JURISDICTIONS:
-        description: "REQURED: comma separated list of jurisdictions e.g 'nj', 'trop', 'usaz1', 'eu', 'caon1', 'usny1', 'usin1', 'uspa1'"
+        description: "REQURED: comma separated list of jurisdictions e.g 'nj', 'trop', 'usaz1', 'uk', 'es', 'caon1', 'usny1', 'usin1', 'uspa1'"
     NEW_VERSION:
         description: 'REQURED: the new semantic version'
     ORIGIN_VERSION:

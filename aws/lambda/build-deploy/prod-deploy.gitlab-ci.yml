@@ -101,11 +101,11 @@ update-version-dashboard-prod-eu:
           when: on_success
         - when: never
 
-transition-deploying-prod-eu:
+transition-deploying-prod-uk-es:
     extends: .transition-jira-tickets-deploying-template
     stage: post-deploy
     variables:
-        NX_TARGET: transition-jira-tickets-deploying-eu
+        NX_TARGET: transition-jira-tickets-deploying-uk-es
     environment:
         name: prod_eu00
     needs:
@@ -118,15 +118,15 @@ transition-deploying-prod-eu:
           when: on_success
         - when: never
 
-transition-resolved-prod-eu:
+transition-resolved-prod-uk-es:
     extends: .transition-jira-tickets-resolved-template
     stage: post-deploy
     variables:
-        NX_TARGET: transition-jira-tickets-resolved-eu
+        NX_TARGET: transition-jira-tickets-resolved-uk-es
     environment:
         name: prod_eu00
     needs:
-        - job: transition-deploying-prod-eu
+        - job: transition-deploying-prod-uk-es
           artifacts: true
         - job: generate-on-demand-mappings
           artifacts: true
@@ -135,32 +135,148 @@ transition-resolved-prod-eu:
           when: on_success
         - when: never
 
-transition-closed-prod-eu:
+transition-closed-prod-uk-es:
     extends: .transition-jira-tickets-closed-template
     stage: post-deploy
     variables:
-        NX_TARGET: transition-jira-tickets-closed-eu
+        NX_TARGET: transition-jira-tickets-closed-uk-es
     environment:
         name: prod_eu00
     needs:
-        - job: transition-resolved-prod-eu
+        - job: transition-resolved-prod-uk-es
           artifacts: true
     rules:
         - if: $CI_PIPELINE_SOURCE == "web" && $TARGET_DEPLOY_ENVIRONMENTS && $TARGET_VERSIONS_JSON && $TARGET_DEPLOY_ENVIRONMENTS =~ /(^|[[:space:],])prod_eu00([[:space:],]|$)/
           when: on_success
         - when: never
 
-comment-production-eu:
+comment-production-uk-es:
     extends: .comment-jira-tickets-production-template
     environment:
         name: prod_eu00
     variables:
-        NX_TARGET: comment-jira-tickets-production-eu
+        NX_TARGET: comment-jira-tickets-production-uk-es
     needs:
-        - job: transition-closed-prod-eu
+        - job: transition-closed-prod-uk-es
           artifacts: true
     rules:
         - if: $CI_PIPELINE_SOURCE == "web" && $TARGET_DEPLOY_ENVIRONMENTS && $TARGET_VERSIONS_JSON && $TARGET_DEPLOY_ENVIRONMENTS =~ /(^|[[:space:],])prod_eu00([[:space:],]|$)/
+          when: on_success
+        - when: never
+
+# ---------------------------------------------------------------------------- #
+#                         Production EU03 (prod_eu03)                           #
+# ---------------------------------------------------------------------------- #
+
+aws-credentials-prod-eu03:
+    extends: .aws-credentials-template
+    stage: deploy-on-demand
+    variables:
+        HCV_URL: ${HCV_URL_EU03}
+        GITLAB_PROJECT_ID: ${GITLAB_LAMBDA_PROJECT_ID}
+        AWS_CREDENTIAL_SCRIPT_PATH: ci-scripts/gitlab-ci-hcv.sh
+    environment:
+        name: prod_eu03
+    rules:
+        - if: $CI_PIPELINE_SOURCE == "web" && $TARGET_DEPLOY_ENVIRONMENTS && $TARGET_VERSIONS_JSON && $TARGET_DEPLOY_ENVIRONMENTS =~ /(^|[[:space:],])prod_eu03([[:space:],]|$)/
+          when: on_success
+        - when: never
+
+deploy-lambda-prod-eu03:
+    extends: .deploy-lambda-template
+    stage: deploy-on-demand
+    variables:
+        AWS_REGION: eu-south-1
+        ECR_REGISTRY_URI: ${ECR_REGISTRY_URI_EU03}
+    environment:
+        name: prod_eu03
+    needs:
+        - job: aws-credentials-prod-eu03
+          artifacts: true
+        - job: generate-on-demand-mappings
+          artifacts: true
+    rules:
+        - if: $CI_PIPELINE_SOURCE == "web" && $TARGET_DEPLOY_ENVIRONMENTS && $TARGET_VERSIONS_JSON && $TARGET_DEPLOY_ENVIRONMENTS =~ /(^|[[:space:],])prod_eu03([[:space:],]|$)/
+          when: on_success
+        - when: never
+
+update-version-dashboard-prod-eu03:
+    extends: .update-version-dashboard-template
+    environment:
+        name: prod_eu03
+    needs:
+        - job: deploy-lambda-prod-eu03
+          artifacts: false
+        - job: generate-on-demand-mappings
+          artifacts: true
+        - job: update-version-dashboard-prod-eu
+          artifacts: false
+          optional: true
+    rules:
+        - if: $CI_PIPELINE_SOURCE == "web" && $TARGET_DEPLOY_ENVIRONMENTS && $TARGET_VERSIONS_JSON && $TARGET_DEPLOY_ENVIRONMENTS =~ /(^|[[:space:],])prod_eu03([[:space:],]|$)/
+          when: on_success
+        - when: never
+
+transition-deploying-prod-eu03:
+    extends: .transition-jira-tickets-deploying-template
+    stage: post-deploy
+    variables:
+        NX_TARGET: transition-jira-tickets-deploying-eu03
+    environment:
+        name: prod_eu03
+    needs:
+        - job: update-version-dashboard-prod-eu03
+          artifacts: true
+        - job: generate-on-demand-mappings
+          artifacts: true
+    rules:
+        - if: $CI_PIPELINE_SOURCE == "web" && $TARGET_DEPLOY_ENVIRONMENTS && $TARGET_VERSIONS_JSON && $TARGET_DEPLOY_ENVIRONMENTS =~ /(^|[[:space:],])prod_eu03([[:space:],]|$)/
+          when: on_success
+        - when: never
+
+transition-resolved-prod-eu03:
+    extends: .transition-jira-tickets-resolved-template
+    stage: post-deploy
+    variables:
+        NX_TARGET: transition-jira-tickets-resolved-eu03
+    environment:
+        name: prod_eu03
+    needs:
+        - job: transition-deploying-prod-eu03
+          artifacts: true
+        - job: generate-on-demand-mappings
+          artifacts: true
+    rules:
+        - if: $CI_PIPELINE_SOURCE == "web" && $TARGET_DEPLOY_ENVIRONMENTS && $TARGET_VERSIONS_JSON && $TARGET_DEPLOY_ENVIRONMENTS =~ /(^|[[:space:],])prod_eu03([[:space:],]|$)/
+          when: on_success
+        - when: never
+
+transition-closed-prod-eu03:
+    extends: .transition-jira-tickets-closed-template
+    stage: post-deploy
+    variables:
+        NX_TARGET: transition-jira-tickets-closed-eu03
+    environment:
+        name: prod_eu03
+    needs:
+        - job: transition-resolved-prod-eu03
+          artifacts: true
+    rules:
+        - if: $CI_PIPELINE_SOURCE == "web" && $TARGET_DEPLOY_ENVIRONMENTS && $TARGET_VERSIONS_JSON && $TARGET_DEPLOY_ENVIRONMENTS =~ /(^|[[:space:],])prod_eu03([[:space:],]|$)/
+          when: on_success
+        - when: never
+
+comment-production-eu03:
+    extends: .comment-jira-tickets-production-template
+    environment:
+        name: prod_eu03
+    variables:
+        NX_TARGET: comment-jira-tickets-production-eu03
+    needs:
+        - job: transition-closed-prod-eu03
+          artifacts: true
+    rules:
+        - if: $CI_PIPELINE_SOURCE == "web" && $TARGET_DEPLOY_ENVIRONMENTS && $TARGET_VERSIONS_JSON && $TARGET_DEPLOY_ENVIRONMENTS =~ /(^|[[:space:],])prod_eu03([[:space:],]|$)/
           when: on_success
         - when: never
 
@@ -286,12 +402,42 @@ promote-to-release-artifacts-eu:
     extends: .promote-to-release-template
     stage: promote-to-release
     needs:
-        - job: comment-production-eu
+        - job: comment-production-uk-es
           artifacts: true
         - job: generate-on-demand-mappings
           artifacts: true
     rules:
         - if: $CI_PIPELINE_SOURCE == "web" && $TARGET_DEPLOY_ENVIRONMENTS && $TARGET_VERSIONS_JSON && $TARGET_DEPLOY_ENVIRONMENTS == "prod_eu00"
+          when: on_success
+        - when: never
+
+# Promote artifacts when only EU03 is deployed
+promote-to-release-artifacts-eu03:
+    extends: .promote-to-release-template
+    stage: promote-to-release
+    needs:
+        - job: comment-production-eu03
+          artifacts: true
+        - job: generate-on-demand-mappings
+          artifacts: true
+    rules:
+        - if: $CI_PIPELINE_SOURCE == "web" && $TARGET_DEPLOY_ENVIRONMENTS && $TARGET_VERSIONS_JSON && $TARGET_DEPLOY_ENVIRONMENTS == "prod_eu03"
+          when: on_success
+        - when: never
+
+# Promote artifacts when both EU and EU03 are deployed
+promote-to-release-artifacts-eu-eu03:
+    extends: .promote-to-release-template
+    stage: promote-to-release
+    needs:
+        - job: comment-production-uk-es
+          artifacts: true
+        - job: comment-production-eu03
+          artifacts: true
+        - job: generate-on-demand-mappings
+          artifacts: true
+    rules:
+        - if: $CI_PIPELINE_SOURCE == "web" && $TARGET_DEPLOY_ENVIRONMENTS && $TARGET_VERSIONS_JSON && $TARGET_DEPLOY_ENVIRONMENTS =~ /prod_eu00.*prod_eu03|prod_eu03.*prod_eu00/
           when: on_success
         - when: never
 
@@ -310,17 +456,19 @@ promote-to-release-artifacts-eu:
 #         - when: never
 
 # Promote artifacts when both EU and NA are deployed
-promote-to-release-artifacts-both:
-    extends: .promote-to-release-template
-    stage: promote-to-release
-    needs:
-        - job: comment-production-eu
-          artifacts: true
-        # - job: comment-production-na
-        #   artifacts: true
-        - job: generate-on-demand-mappings
-          artifacts: true
-    rules:
-        - if: $CI_PIPELINE_SOURCE == "web" && $TARGET_DEPLOY_ENVIRONMENTS && $TARGET_VERSIONS_JSON && $TARGET_DEPLOY_ENVIRONMENTS =~ /prod_eu00.*prod_na03|prod_na03.*prod_eu00/
-          when: on_success
-        - when: never
+# NOTE: Commented out because NA deployment jobs are not yet active.
+#       When NA is enabled, also add EU03+NA and EU+EU03+NA permutations.
+# promote-to-release-artifacts-both:
+#     extends: .promote-to-release-template
+#     stage: promote-to-release
+#     needs:
+#         - job: comment-production-eu
+#           artifacts: true
+#         - job: comment-production-na
+#           artifacts: true
+#         - job: generate-on-demand-mappings
+#           artifacts: true
+#     rules:
+#         - if: $CI_PIPELINE_SOURCE == "web" && $TARGET_DEPLOY_ENVIRONMENTS && $TARGET_VERSIONS_JSON && $TARGET_DEPLOY_ENVIRONMENTS =~ /prod_eu00.*prod_na03|prod_na03.*prod_eu00/
+#           when: on_success
+#         - when: never

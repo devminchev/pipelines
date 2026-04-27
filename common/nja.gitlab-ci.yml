@@ -1,0 +1,18 @@
+---
+# Shared NJA CLI Docker image configuration.
+# All pipeline jobs that use the NJA CLI should extend .nja-base.
+# JIRA_PASSWORD must be set as a CI/CD secret variable at group/project level.
+
+.nja-base:
+    image:
+        name: gamesys-native-docker-generic.artifactory.gamesys.co.uk/nja:latest
+        entrypoint: [""]
+    variables:
+        PORT: 3000
+        LOG_CONSOLE: "true"
+        LOG_LEVEL: debug
+        NODE_ENV: production
+        JIRA_URL: https://jira.gamesys.co.uk
+        JIRA_USERNAME: native.automation
+        ARTIFACTORY_USERNAME: ${NW_DOCKER_USER}
+        ARTIFACTORY_PASSWORD: ${NW_DOCKER_PASS}

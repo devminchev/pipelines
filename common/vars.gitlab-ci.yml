@@ -37,16 +37,25 @@ variables:
     AWS_REGION_EU: eu-west-2
     ECR_REGISTRY_URI_NA: 891377352642.dkr.ecr.us-east-1.amazonaws.com/multitenant-na03-lobby-personalisation-ecr
     ECR_REGISTRY_URI_EU: 658499212567.dkr.ecr.eu-west-2.amazonaws.com/eu00-lobby-personalisation-ecr
+    AWS_REGION_EU03: eu-south-1
+    ECR_REGISTRY_URI_EU03: 438510417457.dkr.ecr.eu-south-1.amazonaws.com/npe-eu03-lobby-personalisation-ecr
+
+# ----------------------- ADAPTIVE LAYOUTS ECR (per-pipeline repos) ---------- #
+    # TODO: set the correct account ID once terraform outputs are available
+    AL_ECR_BASE_URI_EU: 658499212567.dkr.ecr.eu-west-2.amazonaws.com
+    # AL_ECR_BASE_URI_EU03: <account_id>.dkr.ecr.eu-south-1.amazonaws.com
 
 # ---------------------------------- GITLAB ---------------------------------- #
 
     GITLAB_TOP_LEVEL_GROUP_ID: 2296
     GITLAB_LAMBDA_PROJECT_ID: 5415
+    GITLAB_AL_PROJECT_ID: 8189
 
 # ---------------------------------- HCV ---------------------------------- #
 
     HCV_URL_EU: https://vault.stg.root.pgt.gaia
     HCV_URL_NA: https://vault.stg.root.pgt.gaia
+    HCV_URL_EU03: https://vault.stg.root.pgt.gaia
 
 # --------------------------------- AI REVIEW -------------------------------- #
 

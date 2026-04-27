@@ -1,0 +1,157 @@
+---
+# ---------------------------------------------------------------------------- #
+#                            SEMANTIC VERSIONING                               #
+# ---------------------------------------------------------------------------- #
+
+# ---------------------------------------------------------------------------- #
+#                                   INCLUDES                                   #
+# ---------------------------------------------------------------------------- #
+
+include:
+    - project: excite/native/templates/pipelines
+      ref: main
+      file: node/refs.gitlab-ci.yml
+
+    - project: excite/native/templates/pipelines
+      ref: main
+      file: node/vars.gitlab-ci.yml
+
+# ---------------------------------------------------------------------------- #
+#                                     JOBS                                     #
+# ---------------------------------------------------------------------------- #
+
+semantic-versioning:
+    stage: version
+    image: ${NODE_20_INTERNAL_CURRENT}
+    variables:
+        GIT_STRATEGY: clone
+        GIT_DEPTH: 0
+    before_script:
+        - !reference [.atg_npm_setup, before_script]
+        - apt-get update && apt-get install -y git
+        - git config --global user.name "GitLab CI/CD"
+        - git config --global user.email "gitlab-ci@ballys.tech"
+        - git remote set-url origin https://gitlab-ci-token:${EXCITE_CI_CD_TOKEN}@gitlab.ballys.tech/excite/native/applications/${REPOSITORY}.git
+        - git config --global http.version HTTP/1.1
+        # Fetch main branch for diff comparison
+        - git fetch origin main:main --no-tags --prune
+        # Setup uv for Python package management
+        - pip3 install --user uv
+        - export PATH="$HOME/.local/bin:$PATH"
+        # Ensure we have the correct branch setup (only on main branch)
+        - |
+          if [ "$CI_COMMIT_BRANCH" = "main" ]; then
+            git checkout ${CI_COMMIT_BRANCH}
+          fi
+        - git branch -a
+    script:
+        - npm ci
+
+        # Install python-semantic-release via uv
+        - uv tool install python-semantic-release
+
+        # Set NX_BASE based on branch
+        - |
+          if [ "$CI_COMMIT_BRANCH" == "main" ]; then
+            echo "Running on main branch, setting NX_BASE to $CI_COMMIT_BEFORE_SHA"
+            export NX_BASE="$CI_COMMIT_BEFORE_SHA"
+          else
+            echo "Running on MR or other branch, using default Nx base (main)"
+            export NX_BASE="main"
+          fi
+
+        # Determine affected projects and save to file
+        - echo "Determining affected projects..."
+        - ./nx show projects --affected --base="${NX_BASE}" --head="$CI_COMMIT_SHA" > all_affected_projects.txt || echo "No projects affected."
+        - echo "All affected projects:"
+        - cat all_affected_projects.txt
+
+        # Filter to only Python projects (those with pyproject.toml in their source root)
+        - echo "Filtering to Python projects with pyproject.toml..."
+        - |
+          > affected_projects.txt
+          for project in $(cat all_affected_projects.txt); do
+            # Get project source root from nx
+            source_root=$(./nx show project "$project" --json 2>/dev/null | grep -o '"sourceRoot"[[:space:]]*:[[:space:]]*"[^"]*"' | sed 's/.*"sourceRoot"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/' || echo "")
+            if [ -n "$source_root" ] && [ -f "$source_root/pyproject.toml" ]; then
+              echo "${project}|${source_root}" >> affected_projects.txt
+              echo "  Found Python project: $project -> $source_root"
+            fi
+          done
+        - echo "Affected Python projects (from affected_projects.txt):"
+        - cat affected_projects.txt
+
+        # Run semantic versioning for affected Python projects
+        - echo "Running semantic versioning for affected projects..."
+        - |
+          if [ "$CI_PIPELINE_SOURCE" == "merge_request_event" ]; then
+            echo "Running in dry-run mode for MR testing..."
+            while IFS='|' read -r project_name project_dir; do
+              if [ -n "$project_dir" ] && [ -f "$project_dir/pyproject.toml" ]; then
+                echo "Processing $project_name ($project_dir) (dry-run)..."
+                cd "$project_dir"
+                uv tool run python-semantic-release version --no-commit --no-tag --no-push --print || echo "Dry-run versioning skipped for $project_dir"
+                cd "$CI_PROJECT_DIR"
+              fi
+            done < affected_projects.txt
+          else
+            echo "Running actual versioning on main branch..."
+            while IFS='|' read -r project_name project_dir; do
+              if [ -n "$project_dir" ] && [ -f "$project_dir/pyproject.toml" ]; then
+                echo "Processing $project_name ($project_dir)..."
+                cd "$project_dir"
+                uv tool run python-semantic-release version --no-vcs-release || echo "Versioning skipped for $project_dir"
+                cd "$CI_PROJECT_DIR"
+              fi
+            done < affected_projects.txt
+          fi
+
+        # Generate versions.json for downstream jobs
+        - echo "Generating versions.json..."
+        - |
+          echo '{"pipelines": [' > versions.json
+          first=true
+          while IFS='|' read -r project_name project_dir; do
+            if [ -n "$project_dir" ] && [ -f "$project_dir/pyproject.toml" ]; then
+              version=$(grep -E '^version\s*=' "$project_dir/pyproject.toml" | head -1 | sed 's/.*=\s*"\([^"]*\)".*/\1/' || echo "0.0.0")
+              package=$(grep -E '^name\s*=' "$project_dir/pyproject.toml" | head -1 | sed 's/.*=\s*"\([^"]*\)".*/\1/' || echo "unknown")
+              if [ "$first" = true ]; then
+                first=false
+              else
+                echo ',' >> versions.json
+              fi
+              echo "  {\"name\": \"$project_name\", \"package\": \"$package\", \"version\": \"$version\", \"path\": \"$project_dir\"}" >> versions.json
+            fi
+          done < affected_projects.txt
+          echo ']}' >> versions.json
+          echo "Final versions.json content:"
+          cat versions.json
+
+        # Tag last-release for future runs (only on main branch)
+        - |
+          if [ "$CI_COMMIT_BRANCH" = "main" ] && [ "$CI_PIPELINE_SOURCE" != "merge_request_event" ]; then
+            echo "Tagging last-release for future runs..."
+            git tag -f last-release
+            git push origin last-release --force -o ci.skip || echo "Failed to push last-release tag"
+          fi
+    artifacts:
+        paths:
+            - versions.json
+            - affected_projects.txt
+        expire_in: 365 day
+    rules:
+        # Rule order matters: Check for web source FIRST to prevent it from running
+        - if: $CI_PIPELINE_SOURCE == "web"
+          when: never
+        # Allow running on merge requests for testing (dry-run mode) only when MR_CI_TEST is enabled
+        - if: $CI_PIPELINE_SOURCE == 'merge_request_event' && $MR_CI_TEST == "true"
+          needs:
+              - nx-lint
+              - nx-test
+        # Run on main branch push for actual versioning
+        - if: $CI_COMMIT_BRANCH == "main" && $CI_PIPELINE_SOURCE != "parent_pipeline" && $CI_COMMIT_MESSAGE !~ /\[skip ci\]/
+          needs:
+              - nx-lint
+              - nx-test
+    tags:
+        - deploy-small

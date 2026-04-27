@@ -1,5 +1,6 @@
 ---
-# Template for updating version dashboard after successful lambda deployments
+# Template for updating version dashboard after successful lambda deployments.
+# Uses lbe-version-tracker CLI (pre-installed in NODE_20 image) for S3 writes via the nx target.
 
 include:
     - project: excite/native/templates/pipelines
@@ -26,13 +27,19 @@ include:
           # Run the appropriate nx target based on environment
           case "$CI_ENVIRONMENT_NAME" in
               "prod_eu00")
-                  npx nx run scripts:update-version-dashboard-eu-prod
+                  npx nx run scripts:update-version-dashboard-uk-es-prod
+                  ;;
+              "prod_eu03")
+                  npx nx run scripts:update-version-dashboard-eu03-prod
                   ;;
               "prod_na03")
                   npx nx run scripts:update-version-dashboard-na-prod
                   ;;
               "stg_eu00")
-                  npx nx run scripts:update-version-dashboard-eu-stg
+                  npx nx run scripts:update-version-dashboard-uk-es-stg
+                  ;;
+              "stg_eu03")
+                  npx nx run scripts:update-version-dashboard-eu03-stg
                   ;;
               "stg_na03")
                   npx nx run scripts:update-version-dashboard-na-stg

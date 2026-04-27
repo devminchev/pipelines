@@ -39,6 +39,21 @@ nx-test:
             echo "Running on MR or other branch, using default Nx base (main)"
           fi
         - yarn test:affected
+        - |
+          if [ -f scripts/finalize-test-evidence-manifest.js ]; then
+            node scripts/finalize-test-evidence-manifest.js
+          else
+            echo "finalize-test-evidence-manifest.js not present; skipping test evidence manifest"
+            mkdir -p test-evidence
+          fi
+    artifacts:
+        when: always
+        paths:
+            - test-evidence/
+        reports:
+            junit:
+                - test-evidence/junit-*.xml
+        expire_in: 1 week
     needs: [pre-commit]
     tags:
         - deploy-medium

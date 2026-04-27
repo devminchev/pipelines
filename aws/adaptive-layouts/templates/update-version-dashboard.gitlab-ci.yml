@@ -1,0 +1,48 @@
+---
+# Template for updating version dashboard after successful AL staging deployments.
+# Uses lbe-version-tracker CLI (pre-installed in NODE_20 image) for S3 writes.
+
+include:
+    - project: excite/native/templates/pipelines
+      ref: main
+      file: node/refs.gitlab-ci.yml
+
+.al-update-version-dashboard-template:
+    image:
+        name: ${NODE_20_INTERNAL_CURRENT}
+    stage: post-deploy
+    before_script:
+        - !reference [.atg_npm_setup, before_script]
+    script:
+        - |
+          # Install dependencies (needed for Nx and zx)
+          npm ci
+
+          # Ensure we have the versions.json from previous stage
+          if [ ! -f "versions.json" ]; then
+              echo "Error: versions.json not found!"
+              exit 1
+          fi
+
+          # Ensure we have the al-ecr-mappings.json from retag-push-ecr
+          if [ ! -f "al-ecr-mappings.json" ]; then
+              echo "Error: al-ecr-mappings.json not found!"
+              exit 1
+          fi
+
+          # Run the appropriate nx target based on environment
+          case "$CI_ENVIRONMENT_NAME" in
+              "stg_eu00")
+                  npx nx run scripts:update-version-dashboard-uk-es-stg
+                  ;;
+              "stg_eu03")
+                  npx nx run scripts:update-version-dashboard-eu03-stg
+                  ;;
+              *)
+                  echo "Error: Unknown environment $CI_ENVIRONMENT_NAME"
+                  exit 1
+                  ;;
+          esac
+    rules:
+        - when: on_success # Only run after successful deployment
+          allow_failure: true # Don't fail the pipeline if dashboard update fails

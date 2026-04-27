@@ -4,32 +4,29 @@
 include:
     - project: excite/native/templates/pipelines
       ref: main
-      file: node/refs.gitlab-ci.yml
+      file: common/nja.gitlab-ci.yml
 
 .create-jira-tickets-template:
-    image:
-        name: ${NODE_20_INTERNAL_CURRENT}
+    extends: .nja-base
     stage: post-deploy
-    before_script:
-        - !reference [.atg_npm_setup, before_script]
     script:
         - |
-          # Install dependencies
-          yarn install
-
           # Ensure we have the versions.json from previous stage
           if [ ! -f "versions.json" ]; then
               echo "Error: versions.json not found!"
               exit 1
           fi
 
-          # Run the appropriate nx target based on environment
+          # Run the create tickets script for the appropriate environment
           case "$CI_ENVIRONMENT_NAME" in
               "stg_eu00")
-                  npx nx run scripts:create-jira-tickets-eu
+                  cat versions.json | node scripts/create-jira-tickets.js --environment=uk_es
                   ;;
               "stg_na03")
-                  npx nx run scripts:create-jira-tickets-na
+                  cat versions.json | node scripts/create-jira-tickets.js --environment=na
+                  ;;
+              "stg_eu03")
+                  cat versions.json | node scripts/create-jira-tickets.js --environment=eu03
                   ;;
               *)
                   echo "Error: Unknown environment $CI_ENVIRONMENT_NAME for Jira ticket creation"
@@ -41,4 +38,4 @@ include:
             - versions.json
         expire_in: 1 week
     rules:
-        - when: on_success # Only run after successful deployment and version dashboard update
+        - when: on_success

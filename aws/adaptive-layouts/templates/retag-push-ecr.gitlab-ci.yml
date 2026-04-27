@@ -1,0 +1,133 @@
+---
+# ---------------------------------------------------------------------------- #
+#       RETAG & PUSH TO ECR — ADAPTIVE LAYOUT PIPELINES                       #
+# ---------------------------------------------------------------------------- #
+# Pulls images from Artifactory and pushes to per-pipeline ECR repos.
+#
+# The ECR repo name is read from each pipeline's project.json under
+# metadata.ecr_repo. Pipelines without this field are skipped.
+#
+# Expected variables (set by extending job):
+#   - AL_ECR_BASE_URI : ECR account base URI, e.g.
+#                       338426673061.dkr.ecr.eu-west-2.amazonaws.com
+#   - BUILD_ARTIFACTORY : Artifactory build registry (from common/vars)
+#
+# Expected artifacts:
+#   - docker-config.json  (from prepare-docker-config job)
+#   - versions.json       (from semantic-versioning job)
+# ---------------------------------------------------------------------------- #
+
+.al-retag-push-ecr-template:
+    image:
+        name: ${DIND_20_NODE_20}
+    variables:
+        AL_ECR_BASE_URI: ''
+        DOCKER_DRIVER: overlay2
+        DOCKER_HOST: tcp://127.0.0.1:2375
+        DOCKER_TLS_CERTDIR: ''
+    services:
+        - name: docker:20.10.21-dind
+          command: [--tls=false]
+    before_script:
+        - apk add --no-cache jq
+        - mkdir -p ~/.docker
+        - cp docker-config.json ~/.docker/config.json
+        - echo "Using merged Docker config for Artifactory + ECR."
+        - cat ~/.docker/config.json | jq '.auths | keys'
+    script:
+        - |
+          set -euo pipefail
+
+          echo "=== Adaptive Layouts — Retag & Push to ECR ==="
+          echo "Environment: ${CI_ENVIRONMENT_NAME}"
+
+          if [ -z "${AL_ECR_BASE_URI}" ]; then
+            echo "Error: AL_ECR_BASE_URI is not set." >&2; exit 1
+          fi
+          if [ -z "${BUILD_ARTIFACTORY}" ]; then
+            echo "Error: BUILD_ARTIFACTORY is not set." >&2; exit 1
+          fi
+          if [ ! -f versions.json ]; then
+            echo "Error: versions.json artifact not found." >&2; exit 1
+          fi
+
+          PIPELINE_COUNT=$(jq '.pipelines | length' versions.json)
+          if [ "${PIPELINE_COUNT}" -eq 0 ]; then
+            echo "No pipelines in versions.json — nothing to do."
+            echo '{"images":[]}' > al-ecr-mappings.json
+            exit 0
+          fi
+
+          echo '{"images":[]}' > al-ecr-mappings.json
+          PUSHED=0
+          SKIPPED=0
+
+          for i in $(seq 0 $((PIPELINE_COUNT - 1))); do
+            NAME=$(jq -r ".pipelines[$i].name" versions.json)
+            VERSION=$(jq -r ".pipelines[$i].version" versions.json)
+            PIPELINE_PATH=$(jq -r ".pipelines[$i].path" versions.json)
+
+            if [ -z "$NAME" ] || [ "$NAME" = "null" ] || \
+               [ -z "$VERSION" ] || [ "$VERSION" = "null" ]; then
+              echo "Warning: Skipping entry $i — missing name or version."
+              SKIPPED=$((SKIPPED + 1))
+              continue
+            fi
+
+            # Read ECR repo name from project.json metadata
+            PROJECT_JSON="${PIPELINE_PATH}/project.json"
+            if [ ! -f "${PROJECT_JSON}" ]; then
+              echo "Skipping ${NAME} — no project.json at ${PROJECT_JSON}"
+              SKIPPED=$((SKIPPED + 1))
+              continue
+            fi
+            ECR_REPO_NAME=$(jq -r '.metadata.ecr_repo // empty' "${PROJECT_JSON}")
+            if [ -z "${ECR_REPO_NAME}" ]; then
+              echo "Skipping ${NAME} — no metadata.ecr_repo in ${PROJECT_JSON}"
+              SKIPPED=$((SKIPPED + 1))
+              continue
+            fi
+
+            ARTIFACTORY_IMAGE="${BUILD_ARTIFACTORY}/adaptive-layout-pipelines/${NAME}:${VERSION}"
+            ECR_IMAGE="${AL_ECR_BASE_URI}/${ECR_REPO_NAME}:${VERSION}"
+
+            echo ""
+            echo "--- ${NAME} ---"
+            echo "  Artifactory: ${ARTIFACTORY_IMAGE}"
+            echo "  ECR target:  ${ECR_IMAGE}"
+
+            echo "  Pulling from Artifactory..."
+            docker pull "${ARTIFACTORY_IMAGE}"
+
+            echo "  Retagging for ECR..."
+            docker tag "${ARTIFACTORY_IMAGE}" "${ECR_IMAGE}"
+
+            echo "  Pushing to ECR..."
+            docker push "${ECR_IMAGE}"
+
+            # Update mappings artifact
+            TEMP=$(mktemp)
+            jq --arg name "${NAME}" \
+               --arg ecr_repo "${ECR_REPO_NAME}" \
+               --arg version "${VERSION}" \
+               --arg artifactory "${ARTIFACTORY_IMAGE}" \
+               --arg ecr "${ECR_IMAGE}" \
+               '.images += [{"name":$name,"ecr_repo":$ecr_repo,"version":$version,"artifactory_image":$artifactory,"ecr_image":$ecr}]' \
+               al-ecr-mappings.json > "${TEMP}"
+            mv "${TEMP}" al-ecr-mappings.json
+
+            echo "  Done."
+            PUSHED=$((PUSHED + 1))
+          done
+
+          echo ""
+          echo "=== Summary: pushed=${PUSHED}, skipped=${SKIPPED} ==="
+          echo "ECR mappings:"
+          jq . al-ecr-mappings.json
+    artifacts:
+        paths:
+            - al-ecr-mappings.json
+        expire_in: 365 day
+    tags:
+        - deploy-medium
+    # Stage, environment, needs, and rules must be defined by the extending job

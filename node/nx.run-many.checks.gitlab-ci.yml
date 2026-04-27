@@ -1,0 +1,85 @@
+---
+# ---------------------------------------------------------------------------- #
+#                        NX RUN-MANY CHECKS (GENERIC)                          #
+# ---------------------------------------------------------------------------- #
+#
+# Generic Nx monorepo checks using `nx run-many` for build, lint, and test.
+# Designed for npm/yarn/pnpm workspaces — auto-detects package manager.
+#
+# Expects the consumer pipeline to also include:
+#   - common/vars.gitlab-ci.yml
+#   - common/jobs.gitlab-ci.yml  (provides pre-commit job)
+#
+# ---------------------------------------------------------------------------- #
+
+# ---------------------------------------------------------------------------- #
+#                                   INCLUDES                                   #
+# ---------------------------------------------------------------------------- #
+
+include:
+    - project: excite/native/templates/pipelines
+      ref: main
+      file: node/refs.gitlab-ci.yml
+
+    - project: excite/native/templates/pipelines
+      ref: main
+      file: node/vars.gitlab-ci.yml
+
+# ---------------------------------------------------------------------------- #
+#                                  BASE JOB                                    #
+# ---------------------------------------------------------------------------- #
+
+.nx_run_many_base:
+    stage: build-and-test
+    image: ${NODE_24_INTERNAL_CURRENT}
+    variables:
+        GIT_STRATEGY: clone
+        NX_DAEMON: "false"
+        CI: "true"
+    before_script:
+        - !reference [.atg_npm_setup, before_script]
+        - |
+            if [ -f "pnpm-lock.yaml" ]; then
+              corepack enable
+              pnpm install --frozen-lockfile
+            elif [ -f "yarn.lock" ]; then
+              corepack enable
+              yarn install --frozen-lockfile
+            elif [ -f "package-lock.json" ]; then
+              npm ci
+            else
+              npm install
+            fi
+    cache:
+        key: "${CI_PROJECT_PATH_SLUG}-nx-${CI_COMMIT_REF_SLUG}"
+        paths:
+            - .nx/cache
+            - node_modules/
+    tags:
+        - deploy-medium
+    rules:
+        - if: $CI_PIPELINE_SOURCE == "web"
+          when: never
+        - if: ($CI_PIPELINE_SOURCE == 'merge_request_event' || $CI_COMMIT_BRANCH == "main") && $CI_PIPELINE_SOURCE != "parent_pipeline"
+
+# ---------------------------------------------------------------------------- #
+#                                    JOBS                                      #
+# ---------------------------------------------------------------------------- #
+
+nx-lint:
+    extends: .nx_run_many_base
+    script:
+        - npx nx run-many -t lint
+    needs: [pre-commit]
+
+nx-test:
+    extends: .nx_run_many_base
+    script:
+        - npx nx run-many -t test
+    needs: [pre-commit]
+
+nx-build:
+    extends: .nx_run_many_base
+    script:
+        - npx nx run-many -t build
+    needs: [nx-lint, nx-test]

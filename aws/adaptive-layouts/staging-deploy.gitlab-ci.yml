@@ -1,0 +1,193 @@
+---
+# ---------------------------------------------------------------------------- #
+#              ADAPTIVE LAYOUTS — STAGING DEPLOY (RETAG → ECR)                #
+# ---------------------------------------------------------------------------- #
+# After docker-build pushes images to Artifactory, this pipeline:
+#   1. Fetches AWS credentials via Vault
+#   2. Prepares a merged Docker config (Artifactory + ECR auth)
+#   3. Retags images from Artifactory and pushes to per-pipeline ECR repos
+# ---------------------------------------------------------------------------- #
+
+include:
+    # Reuse lambda templates — they are generic
+    - project: excite/native/templates/pipelines
+      ref: main
+      file: aws/lambda/build-deploy/templates/aws-credentials.gitlab-ci.yml
+    - project: excite/native/templates/pipelines
+      ref: main
+      file: aws/lambda/build-deploy/templates/prepare-docker-config.gitlab-ci.yml
+    # Adaptive-layouts-specific retag template
+    - project: excite/native/templates/pipelines
+      ref: main
+      file: aws/adaptive-layouts/templates/retag-push-ecr.gitlab-ci.yml
+    # Version dashboard update template
+    - project: excite/native/templates/pipelines
+      ref: main
+      file: aws/adaptive-layouts/templates/update-version-dashboard.gitlab-ci.yml
+
+# ---------------------------------------------------------------------------- #
+#                             Staging EU (stg_eu00)                            #
+# ---------------------------------------------------------------------------- #
+
+al-aws-credentials-staging-eu:
+    extends: .aws-credentials-template
+    stage: deploy-staging
+    variables:
+        HCV_URL: ${HCV_URL_EU}
+        GITLAB_PROJECT_ID: ${GITLAB_AL_PROJECT_ID}
+        AWS_CREDENTIAL_SCRIPT_PATH: ci-scripts/gitlab-ci-hcv.sh
+    environment:
+        name: stg_eu00
+    needs:
+        - job: docker-build
+          artifacts: false
+        - job: semantic-versioning
+          artifacts: false
+    rules:
+        - if: $CI_PIPELINE_SOURCE == "web"
+          when: never
+        - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE != "parent_pipeline" && $CI_COMMIT_MESSAGE !~ /\[skip ci\]/
+          when: on_success
+        - when: never
+
+al-prepare-docker-config-staging-eu:
+    extends: .prepare-docker-config-template
+    stage: deploy-staging
+    variables:
+        AWS_REGION: eu-west-2
+        ECR_REGISTRY_URI: ${AL_ECR_BASE_URI_EU}
+    environment:
+        name: stg_eu00
+    needs:
+        - job: al-aws-credentials-staging-eu
+          artifacts: false
+        - job: semantic-versioning
+          artifacts: false
+    rules:
+        - if: $CI_PIPELINE_SOURCE == "web"
+          when: never
+        - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE != "parent_pipeline" && $CI_COMMIT_MESSAGE !~ /\[skip ci\]/
+          when: on_success
+        - when: never
+
+al-retag-push-ecr-staging-eu:
+    extends: .al-retag-push-ecr-template
+    stage: deploy-staging
+    variables:
+        AL_ECR_BASE_URI: ${AL_ECR_BASE_URI_EU}
+    environment:
+        name: stg_eu00
+    needs:
+        - job: al-prepare-docker-config-staging-eu
+          artifacts: true
+        - job: semantic-versioning
+          artifacts: true
+    rules:
+        - if: $CI_PIPELINE_SOURCE == "web"
+          when: never
+        - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE != "parent_pipeline" && $CI_COMMIT_MESSAGE !~ /\[skip ci\]/
+          when: on_success
+        - when: never
+
+al-update-version-dashboard-staging-eu:
+    extends: .al-update-version-dashboard-template
+    stage: post-deploy
+    environment:
+        name: stg_eu00
+    needs:
+        - job: al-retag-push-ecr-staging-eu
+          artifacts: true
+        - job: semantic-versioning
+          artifacts: true
+    rules:
+        - if: $CI_PIPELINE_SOURCE == "web"
+          when: never
+        - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE != "parent_pipeline" && $CI_COMMIT_MESSAGE !~ /\[skip ci\]/
+          when: on_success
+          allow_failure: true
+        - when: never
+
+# ---------------------------------------------------------------------------- #
+#                           Staging EU03 (stg_eu03)                            #
+# ---------------------------------------------------------------------------- #
+
+# al-aws-credentials-staging-eu03:
+#     extends: .aws-credentials-template
+#     stage: deploy-staging
+#     variables:
+#         HCV_URL: ${HCV_URL_EU03}
+#         GITLAB_PROJECT_ID: ${GITLAB_AL_PROJECT_ID}
+#         AWS_CREDENTIAL_SCRIPT_PATH: ci-scripts/gitlab-ci-hcv.sh
+#     environment:
+#         name: stg_eu03
+#     needs:
+#         - job: docker-build
+#           artifacts: false
+#         - job: semantic-versioning
+#           artifacts: false
+#     rules:
+#         - if: $CI_PIPELINE_SOURCE == "web"
+#           when: never
+#         - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE != "parent_pipeline" && $CI_COMMIT_MESSAGE !~ /\[skip ci\]/
+#           when: on_success
+#         - when: never
+
+# al-prepare-docker-config-staging-eu03:
+#     extends: .prepare-docker-config-template
+#     stage: deploy-staging
+#     variables:
+#         AWS_REGION: eu-south-1
+#         ECR_REGISTRY_URI: ${AL_ECR_BASE_URI_EU03}
+#     environment:
+#         name: stg_eu03
+#     needs:
+#         - job: al-aws-credentials-staging-eu03
+#           artifacts: false
+#         - job: semantic-versioning
+#           artifacts: false
+#     rules:
+#         - if: $CI_PIPELINE_SOURCE == "web"
+#           when: never
+#         - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE != "parent_pipeline" && $CI_COMMIT_MESSAGE !~ /\[skip ci\]/
+#           when: on_success
+#         - when: never
+
+# al-retag-push-ecr-staging-eu03:
+#     extends: .al-retag-push-ecr-template
+#     stage: deploy-staging
+#     variables:
+#         AL_ECR_BASE_URI: ${AL_ECR_BASE_URI_EU03}
+#     environment:
+#         name: stg_eu03
+#     needs:
+#         - job: al-prepare-docker-config-staging-eu03
+#           artifacts: true
+#         - job: semantic-versioning
+#           artifacts: true
+#     rules:
+#         - if: $CI_PIPELINE_SOURCE == "web"
+#           when: never
+#         - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE != "parent_pipeline" && $CI_COMMIT_MESSAGE !~ /\[skip ci\]/
+#           when: on_success
+#         - when: never
+
+# al-update-version-dashboard-staging-eu03:
+#     extends: .al-update-version-dashboard-template
+#     stage: post-deploy
+#     environment:
+#         name: stg_eu03
+#     needs:
+#         - job: al-retag-push-ecr-staging-eu03
+#           artifacts: true
+#         - job: semantic-versioning
+#           artifacts: true
+#         - job: al-update-version-dashboard-staging-eu
+#           artifacts: false
+#           optional: true
+#     rules:
+#         - if: $CI_PIPELINE_SOURCE == "web"
+#           when: never
+#         - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE != "parent_pipeline" && $CI_COMMIT_MESSAGE !~ /\[skip ci\]/
+#           when: on_success
+#           allow_failure: true
+#         - when: never

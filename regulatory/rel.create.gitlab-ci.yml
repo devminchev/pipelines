@@ -1,28 +1,28 @@
 ---
 # -------------------------------- CREATE_REL -------------------------------- #
 
+include:
+    - project: excite/native/templates/pipelines
+      ref: main
+      file: common/nja.gitlab-ci.yml
+
 create-rel:
+    extends: .nja-base
     stage: regulatory
-    image: ${RUST_INTERNAL_CURRENT}
     variables:
         GIT_STRATEGY: clone
     script:
         - if [ -f deployable_data.env ]; then source deployable_data.env; fi
         - echo -e "DEPLOYABLE_NAME is $DEPLOYABLE_NAME\nVERSION IS is $NEW_VERSION\nJURISDICTIONS are $JURISDICTIONS"
-        - >
-          response=$(curl --location --request PATCH 'http://nja.psnative.pgt.gaia/ticket' \
-            --header 'Accept: text/plain' \
-            --header "${NJA_CREDS}" \
-            --header 'Content-Type: application/json' \
-            --data "{
-              \"deployable_name\": \"${DEPLOYABLE_NAME}\",
-              \"deployable_version\": \"${NEW_VERSION}\",
-              \"regions\": [
-                  \"${JURISDICTIONS}\"
-                ]
-            }"
-          )
-        - echo $response
+        # CI_PIPELINE_URL is a GitLab predefined variable and is always set in CI jobs;
+        # the explicit guard keeps the command safe if this template is ever reused
+        # outside a standard pipeline context (e.g. local runner debugging).
+        - |
+            if [ -n "${CI_PIPELINE_URL}" ]; then
+                nja ticket upsert --deployable-name "${DEPLOYABLE_NAME}" --deployable-version "${NEW_VERSION}" --region ${JURISDICTIONS} --pipeline-url "${CI_PIPELINE_URL}"
+            else
+                nja ticket upsert --deployable-name "${DEPLOYABLE_NAME}" --deployable-version "${NEW_VERSION}" --region ${JURISDICTIONS}
+            fi
     needs:
         - job: create-version
           artifacts: true

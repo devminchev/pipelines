@@ -89,6 +89,57 @@ update-version-dashboard-stg-eu-on-demand:
           when: on_success
         - when: never
 
+# ---------------------- On-demand Staging EU03 (stg_eu03) ----------------------
+
+aws-credentials-stg-eu03-on-demand:
+    extends: .aws-credentials-template
+    stage: deploy-on-demand
+    variables:
+        HCV_URL: ${HCV_URL_EU03}
+        GITLAB_PROJECT_ID: ${GITLAB_LAMBDA_PROJECT_ID}
+        AWS_CREDENTIAL_SCRIPT_PATH: ci-scripts/gitlab-ci-hcv.sh
+    environment:
+        name: stg_eu03
+    rules:
+        - if: $CI_PIPELINE_SOURCE == "web" && $TARGET_DEPLOY_ENVIRONMENTS && $TARGET_VERSIONS_JSON && $TARGET_DEPLOY_ENVIRONMENTS =~ /(^|,)stg_eu03(,|$)/
+          when: on_success
+        - when: never
+
+deploy-lambda-stg-eu03-on-demand:
+    extends: .deploy-lambda-template
+    stage: deploy-on-demand
+    variables:
+        AWS_REGION: eu-south-1
+        ECR_REGISTRY_URI: ${ECR_REGISTRY_URI_EU03}
+    environment:
+        name: stg_eu03
+    needs:
+        - job: aws-credentials-stg-eu03-on-demand
+          artifacts: false
+        - job: generate-on-demand-mappings
+          artifacts: true
+    rules:
+        - if: $CI_PIPELINE_SOURCE == "web" && $TARGET_DEPLOY_ENVIRONMENTS && $TARGET_VERSIONS_JSON && $TARGET_DEPLOY_ENVIRONMENTS =~ /(^|,)stg_eu03(,|$)/
+          when: on_success
+        - when: never
+
+update-version-dashboard-stg-eu03-on-demand:
+    extends: .update-version-dashboard-template
+    environment:
+        name: stg_eu03
+    needs:
+        - job: deploy-lambda-stg-eu03-on-demand
+          artifacts: false
+        - job: generate-on-demand-mappings
+          artifacts: true
+        - job: update-version-dashboard-stg-eu-on-demand
+          artifacts: false
+          optional: true
+    rules:
+        - if: $CI_PIPELINE_SOURCE == "web" && $TARGET_DEPLOY_ENVIRONMENTS && $TARGET_VERSIONS_JSON && $TARGET_DEPLOY_ENVIRONMENTS =~ /(^|,)stg_eu03(,|$)/
+          when: on_success
+        - when: never
+
 # ---------------------- On-demand Staging NA (stg_na03) ----------------------
 
 # aws-credentials-stg-na-on-demand:

@@ -4,18 +4,29 @@
 include:
     - project: excite/native/templates/pipelines
       ref: main
-      file: node/refs.gitlab-ci.yml
+      file: common/nja.gitlab-ci.yml
 
-.update_jira_instructions_eu:
+.update_jira_instructions_uk_es:
+    extends: .nja-base
     stage: jira-workflow
-    image: ${NODE_20_INTERNAL_CURRENT}
     allow_failure: true
-    before_script:
-        - !reference [.atg_npm_setup, before_script]
     script:
-        - yarn install
-        - echo "Updating deployment and rollback instructions for EU REL tickets..."
-        - cat versions.json | npx nx run scripts:update-jira-instructions-eu
+        - echo "Updating deployment and rollback instructions for UK/ES REL tickets..."
+        - cat versions.json | node scripts/update-jira-instructions.js --environment=stg_eu00
+    artifacts:
+        when: always
+        paths:
+            - versions.json
+        expire_in: 1 hour
+    interruptible: true
+
+.update_jira_instructions_eu03:
+    extends: .nja-base
+    stage: jira-workflow
+    allow_failure: true
+    script:
+        - echo "Updating deployment and rollback instructions for EU03 REL tickets..."
+        - cat versions.json | node scripts/update-jira-instructions.js --environment=stg_eu03
     artifacts:
         when: always
         paths:
@@ -24,15 +35,12 @@ include:
     interruptible: true
 
 # .update_jira_instructions_na:
+#     extends: .nja-base
 #     stage: jira-workflow
-#     image: ${NODE_20_INTERNAL_CURRENT}
 #     allow_failure: true
-#     before_script:
-#         - !reference [.atg_npm_setup, before_script]
 #     script:
-#         - yarn install
 #         - echo "Updating deployment and rollback instructions for NA REL tickets..."
-#         - cat versions.json | npx nx run scripts:update-jira-instructions-na
+#         - cat versions.json | node scripts/update-jira-instructions.js --environment=stg_na03
 #     artifacts:
 #         when: always
 #         paths:

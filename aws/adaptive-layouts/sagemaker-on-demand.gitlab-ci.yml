@@ -1,0 +1,333 @@
+---
+# ---------------------------------------------------------------------------- #
+#         ADAPTIVE LAYOUTS — ON-DEMAND SAGEMAKER PIPELINE TRIGGER              #
+# ---------------------------------------------------------------------------- #
+# Web-only (manual) workflow that triggers one of the adaptive-layouts
+# SageMaker pipelines for either staging or production, using a
+# user-provided image tag.
+#
+# Uses the SAME env-scoped credential pattern as staging-deploy.gitlab-ci.yml
+# and the lambda on-demand/prod-deploy templates: the consumer repo's
+# existing `ci-scripts/gitlab-ci-hcv.sh` PUTs Vault-sourced AWS_* creds
+# onto the GitLab project variables scoped to `environment.name`; later
+# jobs with the same `environment.name` pick them up automatically.
+#
+# Run from GitLab UI -> "Run pipeline" with:
+#     AL_SAGEMAKER_PIPELINE   one of: customer_data | clustering |
+#                                     classification | concept_tags |
+#                                     contentful_sync | recommender
+#     AL_SAGEMAKER_ENV        one of: stg_eu00 | prod_eu00
+#     AL_SAGEMAKER_IMAGE_TAG  the tag already present in ECR for that image
+#
+# IMPORTANT:
+#   * This file is ADDITIVE. It must never run on push/MR/tag pipelines;
+#     all rules are gated on CI_PIPELINE_SOURCE == "web" AND the three
+#     required inputs being non-empty.
+#   * Only `customer_data` is currently working in AWS. The other five
+#     entries exist so the CI plumbing is in place; they will work as soon
+#     as the corresponding SageMaker pipeline is deployed on AWS.
+#   * Pipeline-name defaults live in the consumer repo at
+#     `ci/ci_scripts/pipelines.mjs`. Per-environment overrides are supported
+#     via env-scoped GitLab variables named
+#     `AL_CI_<INTERNAL_KEY>_PIPELINE_NAME` (internal key, upper-cased,
+#     hyphens replaced by underscores).
+#
+# GitLab project-level variables (unscoped, already present for the adaptive-
+# layouts project — used unchanged by staging-deploy.gitlab-ci.yml):
+#     HCV_URL_EU                  Vault base URL for the EU region
+#     GITLAB_AL_PROJECT_ID        GitLab project id, used by gitlab-ci-hcv.sh
+#     approle_roleid              Vault AppRole role id
+#     approle_secretid            Vault AppRole secret id
+#     AWS_ROLE_NAME               Vault STS backend role name
+#     AWS_IAM_Role_ARN            IAM role ARN assumed via STS
+#     HCV_STS_PATH                Vault STS mount path
+#     CI_TOKEN                    GitLab token used by gitlab-ci-hcv.sh
+#
+# ENVIRONMENT-SCOPED GITLAB VARIABLES (per `stg_eu00` / `prod_eu00`, already
+# bootstrapped via the existing staging-deploy / lambda-prod-deploy flows):
+#     AWS_ACCESS_KEY_ID           overwritten per run by gitlab-ci-hcv.sh
+#     AWS_SECRET_ACCESS_KEY       overwritten per run by gitlab-ci-hcv.sh
+#     AWS_SESSION_TOKEN           overwritten per run by gitlab-ci-hcv.sh
+#     AL_CI_AWS_REGION            e.g. eu-west-1
+#     AL_CI_AWS_ACCOUNT_ID        12-digit AWS account id
+#
+# OPTIONAL (per-env overrides of SageMaker pipeline names):
+#     AL_CI_CUSTOMER_DATA_PIPELINE_NAME
+#     AL_CI_CLUSTERING_PIPELINE_NAME
+#     AL_CI_CLASSIFICATION_PIPELINE_NAME
+#     AL_CI_TAGGING_PIPELINE_NAME         (note: concept_tags UI -> tagging key)
+#     AL_CI_CONTENTFUL_SYNC_PIPELINE_NAME (note: contentful_sync UI -> contentful-sync key, hyphen -> underscore)
+#     AL_CI_RECOMMENDER_PIPELINE_NAME
+#
+# PIPELINE-NAME DRIFT (p02_clustering .. p06_recommender):
+#   `ci/ci_scripts/pipelines.mjs` carries hard-coded default names (e.g.
+#   `concept-tags-pipeline-v1` for `tagging`). The per-pipeline CFN
+#   templates use a different default (`p04_concept_tags/infra/template.yaml`
+#   defaults PipelineName to `tagging-pipeline`, deployed as
+#   `tagging-pipeline-v1`). If the deployed name differs from the
+#   pipelines.mjs default, set `AL_CI_<KEY>_PIPELINE_NAME` at env scope.
+#   customer_data (p01) matches today and needs no override.
+# ---------------------------------------------------------------------------- #
+
+include:
+    # Reuse the Vault/AppRole auth template already used by the lambda flow.
+    - project: excite/native/templates/pipelines
+      ref: main
+      file: aws/lambda/build-deploy/templates/aws-credentials.gitlab-ci.yml
+
+# ---------------------------------------------------------------------------- #
+#                           SHARED ANCHORS / HIDDEN JOBS                       #
+# ---------------------------------------------------------------------------- #
+
+# Single source of truth for the web-only + required-vars guard.
+# Also restricts AL_SAGEMAKER_ENV to the two allowed values so a typo in the
+# UI produces a no-op pipeline instead of silently targeting the wrong scope.
+.al-sagemaker-on-demand-rules:
+    rules:
+        - if: >-
+            $CI_PIPELINE_SOURCE == "web"
+            && $AL_SAGEMAKER_PIPELINE
+            && $AL_SAGEMAKER_IMAGE_TAG
+            && $AL_SAGEMAKER_ENV =~ /^(stg_eu00|prod_eu00)$/
+          when: on_success
+        - when: never
+
+# Shared runtime setup for the trigger / wait jobs. Same shape as
+# staging-deploy.gitlab-ci.yml: `gitlab-ci-hcv.sh` writes plain AWS_*
+# into env-scoped project variables, and `scripts/common.mjs` reads
+# them directly. No credential aliasing needed.
+.al-sagemaker-run-base:
+    image:
+        name: ${NODE_20_INTERNAL_CURRENT}
+    tags:
+        - deploy-small
+    before_script:
+        - !reference [.atg_npm_setup, before_script]
+        - |
+            # Fail fast if the selected consumer branch does not contain the
+            # trigger/wait scripts (e.g. an old branch was picked by mistake).
+            for f in ci/ci_scripts/trigger.mjs ci/ci_scripts/wait.mjs ci/ci_scripts/pipelines.mjs scripts/common.mjs; do
+              if [ ! -f "$f" ]; then
+                echo "ERROR: required script missing at '$f'. Re-run with a branch that contains it." >&2
+                exit 1
+              fi
+            done
+        - npm ci
+        - |
+            if ! command -v aws >/dev/null 2>&1; then
+              if command -v apk >/dev/null 2>&1; then
+                apk add --no-cache aws-cli
+              elif command -v apt-get >/dev/null 2>&1; then
+                apt-get update && apt-get install -y --no-install-recommends awscli
+              else
+                echo "ERROR: Could not install aws-cli" >&2
+                exit 1
+              fi
+            fi
+        - |
+            # Fail fast with a clear message if the preceding aws-credentials
+            # job did not populate env-scoped AWS_*.
+            if [ -z "${AWS_ACCESS_KEY_ID:-}" ] || [ -z "${AWS_SECRET_ACCESS_KEY:-}" ]; then
+              echo "ERROR: AWS_* credentials missing in env scope '${CI_ENVIRONMENT_NAME}'." >&2
+              echo "The aws-credentials job should have populated them. Aborting." >&2
+              exit 1
+            fi
+
+# ---------------------------------------------------------------------------- #
+#                        1. VALIDATE + NORMALIZE INPUTS                        #
+# ---------------------------------------------------------------------------- #
+# Fails fast on bad inputs (instead of the whole pipeline silently no-op'ing)
+# and maps the user-facing pipeline name to the internal key expected by
+# `ci/ci_scripts/pipelines.mjs` / `trigger.mjs`.
+#
+# Mapping (UI -> internal):
+#     customer_data    -> customer_data
+#     clustering       -> clustering
+#     classification   -> classification
+#     concept_tags     -> tagging
+#     contentful_sync  -> contentful-sync
+#     recommender      -> recommender
+# ---------------------------------------------------------------------------- #
+al-sagemaker-validate-inputs:
+    stage: deploy-on-demand
+    # Serialize runs per environment so concurrent manual triggers do not race
+    # on the env-scoped AWS_* GitLab variables written by gitlab-ci-hcv.sh.
+    resource_group: al-sagemaker-on-demand-${AL_SAGEMAKER_ENV}
+    image:
+        name: ${NODE_20_INTERNAL_CURRENT}
+    tags:
+        - deploy-small
+    # Intentionally permissive: run on ANY web trigger so the shell script can
+    # emit explicit "missing / invalid variable" errors. If we gated this on
+    # the same strict rule as downstream jobs, a typo in AL_SAGEMAKER_ENV or
+    # an empty AL_SAGEMAKER_IMAGE_TAG would cause GitLab to produce an empty
+    # pipeline with no diagnostic output at all.
+    rules:
+        - if: $CI_PIPELINE_SOURCE == "web"
+          when: on_success
+        - when: never
+    script:
+        - |
+            # POSIX-safe (no bashisms): runs under /bin/sh as well as bash.
+            # `set -u` would crash on unset UI vars before we emit helpful
+            # messages, so we intentionally do NOT use it here; each read
+            # defaults to empty so the validation branches below own the
+            # error output.
+            set -e
+
+            pipeline_value="${AL_SAGEMAKER_PIPELINE:-}"
+            env_value="${AL_SAGEMAKER_ENV:-}"
+            tag_value="${AL_SAGEMAKER_IMAGE_TAG:-}"
+
+            echo "AL_SAGEMAKER_PIPELINE   = '${pipeline_value}'"
+            echo "AL_SAGEMAKER_ENV        = '${env_value}'"
+            echo "AL_SAGEMAKER_IMAGE_TAG  = '${tag_value}'"
+
+            case "${pipeline_value}" in
+              customer_data)    internal_type="customer_data" ;;
+              clustering)       internal_type="clustering" ;;
+              classification)   internal_type="classification" ;;
+              concept_tags)     internal_type="tagging" ;;
+              contentful_sync)  internal_type="contentful-sync" ;;
+              recommender)      internal_type="recommender" ;;
+              "")
+                echo "ERROR: AL_SAGEMAKER_PIPELINE is empty / unset." >&2
+                echo "Allowed: customer_data | clustering | classification | concept_tags | contentful_sync | recommender" >&2
+                exit 2
+                ;;
+              *)
+                echo "ERROR: AL_SAGEMAKER_PIPELINE='${pipeline_value}' is invalid." >&2
+                echo "Allowed: customer_data | clustering | classification | concept_tags | contentful_sync | recommender" >&2
+                exit 2
+                ;;
+            esac
+
+            case "${env_value}" in
+              stg_eu00|prod_eu00) ;;
+              "")
+                echo "ERROR: AL_SAGEMAKER_ENV is empty / unset." >&2
+                echo "Allowed: stg_eu00 | prod_eu00" >&2
+                exit 2
+                ;;
+              *)
+                echo "ERROR: AL_SAGEMAKER_ENV='${env_value}' is invalid." >&2
+                echo "Allowed: stg_eu00 | prod_eu00" >&2
+                exit 2
+                ;;
+            esac
+
+            if [ -z "${tag_value}" ]; then
+              echo "ERROR: AL_SAGEMAKER_IMAGE_TAG must not be empty." >&2
+              exit 2
+            fi
+
+            # SageMaker --pipeline-execution-display-name only allows
+            # [A-Za-z0-9-]; both the pipeline key (e.g. customer_data) and
+            # the env scope (e.g. stg_eu00) carry underscores. Normalize
+            # both with POSIX `tr` instead of bash ${var//pat/repl}.
+            display_pipeline=$(printf '%s' "${pipeline_value}" | tr '_' '-')
+            display_env=$(printf '%s' "${env_value}" | tr '_' '-')
+
+            # Emit dotenv for the trigger job.
+            {
+              echo "AL_CI_PIPELINE_TYPE=${internal_type}"
+              echo "AL_CI_TAG=${tag_value}"
+              echo "AL_CI_DISPLAY_NAME=ondemand-${display_pipeline}-${display_env}"
+            } > al_sagemaker_input.env
+
+            echo ""
+            echo "Resolved AL_CI_PIPELINE_TYPE = '${internal_type}'"
+            echo "Tag to inject                 = '${tag_value}'"
+    artifacts:
+        reports:
+            dotenv: al_sagemaker_input.env
+        expire_in: 1 day
+
+# ---------------------------------------------------------------------------- #
+#                          2. FETCH AWS CREDENTIALS                            #
+# ---------------------------------------------------------------------------- #
+# Runs in the env scope selected by the user (`stg_eu00` or `prod_eu00`).
+# Matches the pattern used by staging-deploy.gitlab-ci.yml in this repo and
+# by the lambda prod-deploy / staging-on-demand-deploy templates.
+# ---------------------------------------------------------------------------- #
+al-sagemaker-aws-credentials-on-demand:
+    extends:
+        - .aws-credentials-template
+        - .al-sagemaker-on-demand-rules
+    stage: deploy-on-demand
+    resource_group: al-sagemaker-on-demand-${AL_SAGEMAKER_ENV}
+    variables:
+        # Same EU Vault URL used by staging-deploy / prod-deploy for both
+        # stg_eu00 and prod_eu00; env scope is what differentiates the
+        # PUT target, not the URL.
+        HCV_URL: ${HCV_URL_EU}
+        GITLAB_PROJECT_ID: ${GITLAB_AL_PROJECT_ID}
+        AWS_CREDENTIAL_SCRIPT_PATH: ci-scripts/gitlab-ci-hcv.sh
+    environment:
+        name: ${AL_SAGEMAKER_ENV}
+    needs:
+        - job: al-sagemaker-validate-inputs
+          artifacts: true
+
+# ---------------------------------------------------------------------------- #
+#                          3. TRIGGER SAGEMAKER PIPELINE                       #
+# ---------------------------------------------------------------------------- #
+# Reuses `ci/ci_scripts/trigger.mjs` in the consumer repo, which calls
+# `aws sagemaker start-pipeline-execution` and writes
+# `pipeline_execution.env` (PIPELINE_EXECUTION_ARN) for the wait job.
+# ---------------------------------------------------------------------------- #
+al-sagemaker-trigger-on-demand:
+    extends:
+        - .al-sagemaker-run-base
+        - .al-sagemaker-on-demand-rules
+    stage: deploy-on-demand
+    resource_group: al-sagemaker-on-demand-${AL_SAGEMAKER_ENV}
+    environment:
+        name: ${AL_SAGEMAKER_ENV}
+    variables:
+        # Same region convention as staging-deploy.gitlab-ci.yml.
+        # trigger.mjs falls back to its built-in default AWS account id
+        # (146085466398); override via env-scoped AL_CI_AWS_ACCOUNT_ID
+        # project variable if that is wrong for a given env.
+        AWS_REGION: eu-west-2
+        # Correlates the SageMaker Studio execution back to this GitLab run.
+        AL_CI_RUN_SUFFIX: "manual-${CI_PIPELINE_ID}-${CI_JOB_ID}"
+    needs:
+        - job: al-sagemaker-validate-inputs
+          artifacts: true
+        - job: al-sagemaker-aws-credentials-on-demand
+          artifacts: false
+    script:
+        - npx zx ci/ci_scripts/trigger.mjs
+    artifacts:
+        reports:
+            dotenv: pipeline_execution.env
+        expire_in: 1 day
+
+# ---------------------------------------------------------------------------- #
+#                         4. WAIT FOR EXECUTION TO FINISH                      #
+# ---------------------------------------------------------------------------- #
+# Polls `aws sagemaker describe-pipeline-execution`. A larger timeout is
+# configured here because clustering/classification-class runs can exceed
+# the 30-minute default baked into wait.mjs.
+# ---------------------------------------------------------------------------- #
+al-sagemaker-wait-on-demand:
+    extends:
+        - .al-sagemaker-run-base
+        - .al-sagemaker-on-demand-rules
+    stage: post-deploy
+    resource_group: al-sagemaker-on-demand-${AL_SAGEMAKER_ENV}
+    # GitLab's default job timeout (1h on most runners) is shorter than the
+    # AL_CI_WAIT_TIMEOUT_MINUTES=180 set below, so raise it explicitly.
+    timeout: 4h
+    environment:
+        name: ${AL_SAGEMAKER_ENV}
+    variables:
+        AWS_REGION: eu-west-2
+        AL_CI_WAIT_TIMEOUT_MINUTES: "180"
+        AL_CI_WAIT_POLL_INTERVAL_SECONDS: "60"
+    needs:
+        - job: al-sagemaker-trigger-on-demand
+          artifacts: true
+    script:
+        - npx zx ci/ci_scripts/wait.mjs

@@ -4,29 +4,16 @@
 include:
     - project: excite/native/templates/pipelines
       ref: main
-      file: node/refs.gitlab-ci.yml
+      file: common/nja.gitlab-ci.yml
 
 .comment-jira-tickets-staging-template:
+    extends: .nja-base
     stage: post-deploy
-    image: ${NODE_20_INTERNAL_CURRENT}
     allow_failure: true
-    variables:
-        # These will be overridden by specific job implementations
-        NX_TARGET: comment-jira-tickets-staging-eu
-    before_script:
-        - !reference [.atg_npm_setup, before_script]
     script: |
-        yarn install
-
         echo "Adding deployment comments to Jira tickets for staging environment"
         echo "Environment: ${CI_ENVIRONMENT_NAME}"
-        echo "Using Nx target: ${NX_TARGET}"
-        echo "# Add deployment comments to tickets"
-        if ! npx nx run scripts:${NX_TARGET}; then
-            echo "⚠️ Failed to add comments"
-            exit 1
-        fi
-        echo "✅ Successfully added deployment comments to all tickets"
+        cat versions.json | node scripts/comment-jira-tickets.js --environment=${CI_ENVIRONMENT_NAME}
     artifacts:
         paths:
             - versions.json
@@ -37,26 +24,13 @@ include:
           when: on_success
 
 .comment-jira-tickets-production-template:
+    extends: .nja-base
     stage: post-deploy
-    image: ${NODE_20_INTERNAL_CURRENT}
     allow_failure: true
-    variables:
-        # These will be overridden by specific job implementations
-        NX_TARGET: comment-jira-tickets-production-eu
-    before_script:
-        - !reference [.atg_npm_setup, before_script]
     script: |
-        yarn install
-
         echo "Adding deployment comments to Jira tickets for production environment"
         echo "Environment: ${CI_ENVIRONMENT_NAME}"
-        echo "Using Nx target: ${NX_TARGET}"
-        echo "# Add deployment comments to tickets"
-        if ! npx nx run scripts:${NX_TARGET}; then
-            echo "⚠️ Failed to add comments"
-            exit 1
-        fi
-        echo "✅ Successfully added deployment comments to all tickets"
+        cat versions.json | node scripts/comment-jira-tickets.js --environment=${CI_ENVIRONMENT_NAME}
     artifacts:
         paths:
             - versions.json

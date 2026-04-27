@@ -1,0 +1,116 @@
+variables:
+  BUILD_DOCKER_REPO: 'igaming-docker-build.artifactory.gamesys.co.uk'
+  DOCKER_REGISTRY: 'igaming-docker-build.artifactory.gamesys.co.uk'
+  JFROG_TOKEN: ${JFROG_AUTH_TOKEN}
+  MS_TEAMS_CHANNEL_WEBHOOK: https://gamesys.webhook.office.com/webhookb2/42a58ee2-96e5-441c-8802-3ec5dfe202f7@a2fb1bdc-71c6-43b3-b80d-de077d817707/IncomingWebhook/62f9852ac2b34b4cbeddda588ce6150f/765b9b2b-743f-4ffd-a2ea-e4c39ef2ae1e/V2HZs0zIvwW2CTANqCLFQdmVjC1-FSjbu3qq8LrLYsfAc1
+
+.open-npe:
+  variables:
+    AREA_DOCKER_REGISTRY_BUILD: igaming-docker-build.artifactory.gamesys.co.uk
+
+.staging:
+  variables:
+    AREA_DOCKER_REGISTRY_RC: 'igaming-docker-rc.artifactory.gamesys.co.uk'
+    TARGET_REPO: 'igaming-docker-rc-local'
+    SOURCE_REPO: 'igaming-docker-build-local'
+
+.production:
+  variables:
+    AREA_DOCKER_REGISTRY_RELEASE: 'igaming-docker-release.artifactory.gamesys.co.uk'
+    TARGET_REPO: 'igaming-docker-release-local'
+    SOURCE_REPO: 'igaming-docker-rc-local'
+
+.promote_artifact:
+  script:
+    - |
+      echo "Promoting artifact"
+      # Append -local if not present at end
+      if [[ ! "$SOURCE_REPO" =~ -local$ ]]; then
+        echo "Appending -local to SOURCE_REPO"
+        SOURCE_REPO="${SOURCE_REPO}-local"
+      fi
+      echo "NON_DOCKER_BUILD: ${NON_DOCKER_BUILD}"
+      echo "TARGET_REPO: ${TARGET_REPO}"
+      echo "SOURCE_REPO: ${SOURCE_REPO}"
+      echo "COMPONENT_NAME: ${COMPONENT_NAME}"
+      echo "COMPONENT_VERSION: ${COMPONENT_VERSION}"
+    - |
+      promote_docker_image_artifact() {
+        curl -f -u ${ARTIFACTORY_USER}:${ARTIFACTORY_PASSWORD} --header "Content-Type: application/json" --request POST --data '{ "targetRepo":"'${TARGET_REPO}'", "dockerRepository":"'$DOCKER_IMAGE'", "tag":"'$COMPONENT_VERSION'", "copy":"true" }' $ARTIFACTORY_DOCKER_API_URL/${SOURCE_REPO}/v2/promote
+      }
+    - !reference [.create_target_repository_if_it_does_not_exist, script]
+    - |
+      if [[ "${NON_DOCKER_BUILD}" != "true" ]]; then
+        if [[ -n "${TARGET_REPO+1}" && $(curl -su ${ARTIFACTORY_USER}:${ARTIFACTORY_PASSWORD} $ARTIFACTORY_DOCKER_API_URL/${TARGET_REPO}/v2/${DOCKER_IMAGE}/tags/list | jq ".tags |any(. == \"${COMPONENT_VERSION}\")") == 'false' ]]; then
+
+          # TODO: add condition to check if it is docker build or npm build
+          echo -e "Target repo: ${TARGET_REPO}\n Docker image: $DOCKER_IMAGE\n Source repo: ${SOURCE_REPO}\n App version: $COMPONENT_VERSION"
+          promote_docker_image_artifact
+
+        else
+          echo "No need to promote for this deployment"
+        fi
+      else
+        echo -e "Only docker builds are supported for this deployment."
+      fi
+
+# Provide cargo:test check as test proof in REL ticket
+.release-ticket-creation:
+  before_script:
+    - |
+      set -e
+      # Install jq if not present (for Debian/Ubuntu runners)
+      if ! command -v jq &> /dev/null; then
+        apt-get update && apt-get install -y jq
+      fi
+
+      if [[ -n ${PARENT_PIPELINE_ID} ]]; then
+        TEST_PERFORMED="**Please supply evidence of testing performed here**"
+        PROJECT_ID="${CI_PROJECT_ID}"
+
+        echo "---- [REQUEST] Get latest main pipeline ----"
+        PIPELINE_URL="https://gitlab.ballys.tech/api/v4/projects/${PROJECT_ID}/pipelines?ref=main&status=success&order_by=id&sort=desc&per_page=1"
+        echo "GET $PIPELINE_URL"
+        # Do the request, output response to a variable and file, output status code
+        PIPELINE_RESPONSE=$(mktemp)
+        HTTP_STATUS1=$(curl --silent -w '%{http_code}' --output $PIPELINE_RESPONSE --show-error --fail \
+          --header "PRIVATE-TOKEN: ${GITLAB_API_TOKEN}" "$PIPELINE_URL" || true)
+        echo "HTTP Status: $HTTP_STATUS1"
+        PIPELINE_BODY=$(cat $PIPELINE_RESPONSE)
+        echo "Response body:"
+        echo "$PIPELINE_BODY"
+        rm -f $PIPELINE_RESPONSE
+
+        if [[ "$HTTP_STATUS1" != "200" || -z "$PIPELINE_BODY" ]]; then
+          echo "Failed to fetch pipeline info; using fallback."
+        else
+          PIPELINE_ID=$(echo "$PIPELINE_BODY" | jq '.[0].id' 2>/dev/null)
+          if [[ -z "$PIPELINE_ID" || "$PIPELINE_ID" == "null" ]]; then
+            echo "Failed to extract pipeline ID; using fallback."
+          else
+            echo "---- [REQUEST] Get jobs for pipeline $PIPELINE_ID ----"
+            JOBS_URL="https://gitlab.ballys.tech/api/v4/projects/${PROJECT_ID}/pipelines/${PIPELINE_ID}/jobs"
+            echo "GET $JOBS_URL"
+            JOBS_RESPONSE=$(mktemp)
+            HTTP_STATUS2=$(curl --silent -w '%{http_code}' --output $JOBS_RESPONSE --show-error --fail \
+              --header "PRIVATE-TOKEN: ${GITLAB_API_TOKEN}" "$JOBS_URL" || true)
+            echo "HTTP Status: $HTTP_STATUS2"
+            JOBS_BODY=$(cat $JOBS_RESPONSE)
+            echo "Response body:"
+            echo "$JOBS_BODY"
+            rm -f $JOBS_RESPONSE
+
+            if [[ "$HTTP_STATUS2" != "200" || -z "$JOBS_BODY" ]]; then
+              echo "Failed to fetch jobs info; using fallback."
+            else
+              JOB_URL=$(echo "$JOBS_BODY" | jq -r '.[] | select(.name=="cargo:test") | .web_url' 2>/dev/null)
+              if [[ -z "$JOB_URL" || "$JOB_URL" == "null" ]]; then
+                echo "Could not find cargo:test job URL; using fallback."
+              else
+                TEST_PERFORMED="Successful: ${JOB_URL}"
+              fi
+            fi
+          fi
+        fi
+        echo "Using TEST_PERFORMED ${TEST_PERFORMED} as test proof"
+      fi

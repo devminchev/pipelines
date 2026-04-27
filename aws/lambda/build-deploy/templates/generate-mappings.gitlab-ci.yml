@@ -80,4 +80,5 @@
   artifacts:
     paths:
       - lambda-ecr-mappings.json
+      - versions.json
     expire_in: 365 day

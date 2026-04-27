@@ -1,0 +1,84 @@
+---
+# ---------------------------------------------------------------------------- #
+#                            DOCKER IMAGE BUILDS                               #
+# ---------------------------------------------------------------------------- #
+# Builds Docker images for affected pipelines and pushes to Artifactory.
+# A downstream retag job then promotes images from Artifactory to ECR.
+# ---------------------------------------------------------------------------- #
+
+# ---------------------------------------------------------------------------- #
+#                                   INCLUDES                                   #
+# ---------------------------------------------------------------------------- #
+
+include:
+    - project: excite/native/templates/pipelines
+      ref: main
+      file: common/vars.gitlab-ci.yml
+
+    - project: excite/native/templates/pipelines
+      ref: main
+      file: node/refs.gitlab-ci.yml
+
+# ---------------------------------------------------------------------------- #
+#                                     JOBS                                     #
+# ---------------------------------------------------------------------------- #
+
+docker-build:
+    stage: docker
+    image: ${DOCKER_DIND_24}
+    variables:
+        DOCKER_BUILDKIT: '1'
+        DOCKER_DRIVER: overlay2
+        DOCKER_HOST: tcp://docker:2376
+        DOCKER_TLS_VERIFY: 1
+        DOCKER_CERT_PATH: $DOCKER_TLS_CERTDIR/client
+        DOCKER_TLS_CERTDIR: /certs
+        # Push to Artifactory build registry (not ECR)
+        REGISTRY_URI: ${BUILD_ARTIFACTORY}/adaptive-layout-pipelines
+        script_name: scripts/build-docker-images.js
+    before_script:
+        - apk add --no-cache nodejs npm
+        - !reference [.atg_npm_setup, before_script]
+        - until docker info; do sleep 1; done
+        - docker version
+        - node --version
+    script: |
+        # Skip build if no pipelines were versioned
+        if [ ! -f versions.json ] || ! grep -q '"name"' versions.json; then
+          echo "No pipelines to build (versions.json missing or empty). Skipping."
+          exit 0
+        fi
+
+        # Setup Docker authentication for Artifactory
+        mkdir -p ~/.docker/
+        echo "${DOCKER_AUTH_CONFIG}" > ~/.docker/config.json
+        echo "Docker config created."
+
+        echo "Installing dependencies..."
+        npm ci
+        echo "Dependencies installed."
+
+        # Run the Docker build script
+        echo "Running Docker build script: ${script_name}"
+        node ${CI_PROJECT_DIR}/${script_name}
+        echo "Build script finished."
+    services:
+        - name: ${DOCKER_DIND_24}
+          alias: docker
+          # Limit concurrent layer uploads (default 5) to prevent Artifactory
+          # HTTP 500 errors when pushing large images (e.g. PyTorch + NVIDIA CUDA).
+          command: ["--max-concurrent-uploads=2"]
+    needs:
+        - job: semantic-versioning
+          artifacts: true
+    rules:
+        - if: $CI_PIPELINE_SOURCE == "web"
+          when: never
+        - if: $CI_PIPELINE_SOURCE == 'merge_request_event' && $MR_CI_TEST == "true"
+          when: on_success
+          variables:
+              REGISTRY_URI: ''
+        - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+          when: on_success
+    tags:
+        - deploy-medium

@@ -26,6 +26,7 @@ Provides reusable, battle-tested CI/CD pipeline configurations that enforce cons
 - Pre-commit validation
 - Yarn-based build, lint, and test workflows
 - Semantic PR validation
+- **Nx run-many checks** (`node/nx.run-many.checks.gitlab-ci.yml`) — generic Nx monorepo build/lint/test via `nx run-many`. Auto-detects package manager (npm/yarn/pnpm). For non-AWS Nx monorepos.
 
 ### Static Web Apps (`nw-apps/`)
 - SSH-based deployment to web servers

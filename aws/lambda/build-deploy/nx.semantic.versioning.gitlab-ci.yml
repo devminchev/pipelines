@@ -38,7 +38,7 @@ semantic-versioning:
         - apt-get update && apt-get install -y git
         - git config --global user.name "GitLab CI/CD"
         - git config --global user.email "gitlab-ci@ballys.tech"
-        - git remote set-url origin https://gitlab-ci-token:${DEPLOY_KEY}@gitlab.ballys.tech/excite/native/applications/${REPOSITORY}.git
+        - git remote set-url origin https://gitlab-ci-token:${EXCITE_CI_CD_TOKEN}@gitlab.ballys.tech/excite/native/applications/${REPOSITORY}.git
         - git config --global http.version HTTP/1.1
         # Ensure we have the correct branch setup
         - git checkout ${CI_COMMIT_BRANCH}
@@ -83,10 +83,16 @@ semantic-versioning:
             git tag -f last-release
             git push origin last-release --force -o ci.skip || echo "Failed to push last-release tag"
           fi
+    needs:
+        - job: nx-main-build
+        - job: nx-test
+          artifacts: true
+        - job: nx-lint
     artifacts:
         paths:
             - versions.json
             - affected_projects.txt
+            - test-evidence/
         expire_in: 365 day
     rules:
         # Rule order matters: Check for web source FIRST to prevent it from running
@@ -94,9 +100,5 @@ semantic-versioning:
           when: never
         # Then, check for the main branch push condition
         - if: $CI_COMMIT_BRANCH == "main" && $CI_PIPELINE_SOURCE != "parent_pipeline" && $CI_COMMIT_MESSAGE !~ /\[skip ci\]/
-          needs:
-              - nx-main-build
-              - nx-test
-              - nx-lint
     tags:
         - deploy-small
